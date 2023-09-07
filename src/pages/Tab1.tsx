@@ -1,20 +1,43 @@
 import { IonContent, IonHeader, IonPage, IonTitle, IonToolbar } from '@ionic/react';
 import ExploreContainer from '../components/ExploreContainer';
 import './Tab1.css';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
-import { AudioInput, AudioInputConfiguration }  from 'cordova-plugin-audioinput';
+import { AudioInput, AudioInputConfiguration } from 'cordova-plugin-audioinput';
 declare var audioinput: AudioInput;
 
 const Tab1: React.FC = () => {
 
+  const [audioState, setAudioState] = useState(['init'])
+  const appendAudio = (state: any) => setAudioState([...audioState, state])
+
   const startCapture = async () => {
     audioinput.start({
-      sampleRate: audioinput.SAMPLERATE.CD_AUDIO_44100Hz,
-      channels: audioinput.CHANNELS.STEREO,
-      bufferSize: 4096
+      bufferSize: 4096 * 2,
+      sampleRate: 16000,
+      channels: 1,
+      format: audioinput.FORMAT.PCM_16BIT,
     });
+    appendAudio('started')
+    console.log('started')
   };
+
+  const stopCapture = async () => {
+    audioinput.stop(() => {
+      appendAudio('stopped')
+      console.log('stopped')
+    })
+  };
+
+  const handleAudioEvent = (evt: any) => {
+    appendAudio(evt.data.length)
+    console.log(evt.data.length)
+    // evt.data contains raw pcm data
+  }
+  
+  const handleAudioError = (err: any) => {
+    appendAudio("err: " + JSON.stringify(err))
+  }
 
   useEffect(() => {
     // Check if we already have permission to record
@@ -35,6 +58,8 @@ const Tab1: React.FC = () => {
         });
       }
     });
+    window.addEventListener("audioinput", handleAudioEvent);
+    window.addEventListener("audioinputerror", handleAudioError);
   }, []);
 
   return (
@@ -51,6 +76,13 @@ const Tab1: React.FC = () => {
           </IonToolbar>
         </IonHeader>
         <ExploreContainer name="Tab 1 page" />
+        <button onClick={startCapture}>start</button>{' '}
+        <button onClick={stopCapture}>stop</button>
+        <ol>
+          {audioState.map(i => {
+            return <li>{i}</li>
+          })}
+        </ol>
       </IonContent>
     </IonPage>
   );

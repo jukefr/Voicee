@@ -89,10 +89,11 @@
   --blend: multiply;
   --texture-opacity: 0.05;
 
-  /* Overprint typography: Anybody wide display, Archivo body, Archivo Narrow labels */
-  --font-display: "Anybody Variable", "Anybody", ui-sans-serif, sans-serif;
-  --font-body: "Archivo", ui-sans-serif, sans-serif;
-  --font-outlier: "Archivo Narrow", ui-sans-serif, sans-serif;
+  /* Overprint typography: Anybody wide display, Archivo body, Archivo Narrow labels,
+     followed by offline system fallbacks for CJK, Devanagari, Bengali, Arabic, Urdu & Cyrillic */
+  --font-display: "Anybody Variable", "Anybody", system-ui, -apple-system, "Noto Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic", "Noto Nastaliq Urdu", ui-sans-serif, sans-serif;
+  --font-body: "Archivo", system-ui, -apple-system, "Noto Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic", "Noto Nastaliq Urdu", ui-sans-serif, sans-serif;
+  --font-outlier: "Archivo Narrow", system-ui, -apple-system, "Noto Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic", "Noto Nastaliq Urdu", ui-sans-serif, sans-serif;
 
   /* Flat square registration */
   --radius-card: 0;

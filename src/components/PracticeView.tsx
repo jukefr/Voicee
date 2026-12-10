@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronRight, Mic, Pause, Play, RotateCcw } from 'lucide-react';
 import type { PracticeLogEntry } from '../audio/types';
 import {
-  CATEGORY_LABELS,
-  EXERCISES,
-  PRACTICE_ROUTINES,
   getRoutineDurationSec,
-  getRoutineExercises,
   type ExerciseCategory,
   type VoiceExercise,
 } from '../data/exercises';
+import {
+  getLocalizedExercises,
+  getLocalizedRoutineExercises,
+  getLocalizedRoutines,
+  useI18n,
+  type TranslationMessages,
+} from '../i18n/index';
 import { triggerLightHaptic } from '../native/capacitor';
 
 interface PracticeViewProps {
@@ -39,6 +42,10 @@ function formatClock(totalSeconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function localDayKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 function isSameLocalDay(timestampMs: number, reference: Date): boolean {
   const d = new Date(timestampMs);
   return (
@@ -48,16 +55,44 @@ function isSameLocalDay(timestampMs: number, reference: Date): boolean {
   );
 }
 
-function formatTodayLogged(todaySeconds: number, todayCount: number): string {
-  if (todayCount === 0 || todaySeconds <= 0) {
-    return '0 min logged today';
+/**
+ * Counts real consecutive local days with at least one logged drill, ending today or yesterday.
+ */
+function computeStreakDays(logs: PracticeLogEntry[], now: Date): number {
+  if (logs.length === 0) return 0;
+  const days = new Set<string>();
+  for (const entry of logs) {
+    days.add(localDayKey(new Date(entry.completedAt)));
   }
-  const drillLabel = todayCount === 1 ? '1 drill' : `${todayCount} drills`;
+  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (!days.has(localDayKey(cursor))) {
+    cursor.setDate(cursor.getDate() - 1);
+    if (!days.has(localDayKey(cursor))) return 0;
+  }
+  let streak = 0;
+  while (days.has(localDayKey(cursor))) {
+    streak++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+function formatTodayLogged(
+  todaySeconds: number,
+  todayCount: number,
+  p: TranslationMessages['practice'],
+  t: (template: string, params?: Record<string, string | number>) => string
+): string {
+  if (todayCount === 0 || todaySeconds <= 0) {
+    return p.todayNone;
+  }
+  const drills =
+    todayCount === 1 ? p.drillSingular : t(p.drillPlural, { count: todayCount });
   if (todaySeconds < 60) {
-    return `Under 1 min logged today (${drillLabel})`;
+    return t(p.todayUnderMin, { drills });
   }
   const mins = Math.round(todaySeconds / 60);
-  return `${mins} min logged today (${drillLabel})`;
+  return t(p.todayMins, { mins, drills });
 }
 
 export function PracticeView({
@@ -67,33 +102,45 @@ export function PracticeView({
   onLogComplete,
   onLaunchInStudio,
 }: PracticeViewProps) {
+  const { messages, t } = useI18n();
+  const p = messages.practice;
+
+  const localizedExercises = useMemo(() => getLocalizedExercises(messages), [messages]);
+  const localizedRoutines = useMemo(() => getLocalizedRoutines(messages), [messages]);
+
   const [selectedRoutineId, setSelectedRoutineId] = useState<string | null>(null);
 
   const activeRoutine = useMemo(
-    () => PRACTICE_ROUTINES.find((r) => r.id === selectedRoutineId) ?? null,
-    [selectedRoutineId]
+    () => localizedRoutines.find((r) => r.id === selectedRoutineId) ?? null,
+    [localizedRoutines, selectedRoutineId]
   );
 
   const routineExercises = useMemo(
-    () => (activeRoutine ? getRoutineExercises(activeRoutine) : []),
-    [activeRoutine]
+    () => (activeRoutine ? getLocalizedRoutineExercises(activeRoutine, messages) : []),
+    [activeRoutine, messages]
   );
 
   const filteredExercises = useMemo(
     () =>
       selectedCategory === 'all'
-        ? EXERCISES
-        : EXERCISES.filter((ex) => ex.category === selectedCategory),
-    [selectedCategory]
+        ? localizedExercises
+        : localizedExercises.filter((ex) => ex.category === selectedCategory),
+    [localizedExercises, selectedCategory]
   );
 
-  const [selectedId, setSelectedId] = useState<string>(EXERCISES[0].id);
+  const [selectedId, setSelectedId] = useState<string>(localizedExercises[0].id);
   const activeExercise =
-    filteredExercises.find((ex) => ex.id === selectedId) ?? filteredExercises[0] ?? EXERCISES[0];
+    filteredExercises.find((ex) => ex.id === selectedId) ??
+    filteredExercises[0] ??
+    localizedExercises[0];
 
   const [prevExerciseId, setPrevExerciseId] = useState<string>(activeExercise.id);
-  const [running, setRunning] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
+  const [timer, setTimer] = useState<{ running: boolean; elapsedSec: number; engaged: boolean }>({
+    running: false,
+    elapsedSec: 0,
+    engaged: false,
+  });
+  const { running, elapsedSec, engaged } = timer;
   const [tensionNotice, setTensionNotice] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
 
@@ -102,8 +149,7 @@ export function PracticeView({
   // Reset timer state synchronously when switching drills (avoids cascading effect renders)
   if (activeExercise.id !== prevExerciseId) {
     setPrevExerciseId(activeExercise.id);
-    setRunning(false);
-    setElapsedSec(0);
+    setTimer({ running: false, elapsedSec: 0, engaged: false });
     setTensionNotice(false);
     setSavedNotice('');
   }
@@ -135,12 +181,14 @@ export function PracticeView({
   useEffect(() => {
     if (!running) return;
     const id = window.setInterval(() => {
-      setElapsedSec((prev) => {
-        const next = Math.min(prev + 1, totalSec);
-        if (next >= totalSec) {
-          setRunning(false);
-        }
-        return next;
+      setTimer((prev) => {
+        if (!prev.running) return prev;
+        const next = Math.min(prev.elapsedSec + 1, totalSec);
+        return {
+          elapsedSec: next,
+          running: next < totalSec,
+          engaged: true,
+        };
       });
     }, 1000);
     return () => window.clearInterval(id);
@@ -168,14 +216,19 @@ export function PracticeView({
     return counts;
   }, [practiceLogs]);
 
-  // Real today's logged practice totals derived strictly from stored PracticeLogEntry records
+  // Real today's logged practice totals + 7-day consistency derived strictly from stored PracticeLogEntry records
   const todayStats = useMemo(() => {
     const now = new Date();
+    const weekCutoffMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
     let totalSeconds = 0;
     let count = 0;
     let tenseCount = 0;
+    let weekCount = 0;
     const completedIds = new Set<string>();
     for (const entry of practiceLogs) {
+      if (entry.completedAt >= weekCutoffMs) {
+        weekCount++;
+      }
       if (isSameLocalDay(entry.completedAt, now)) {
         totalSeconds += Math.max(0, entry.durationSec);
         count++;
@@ -185,7 +238,8 @@ export function PracticeView({
         }
       }
     }
-    return { totalSeconds, count, tenseCount, completedIds };
+    const streakDays = computeStreakDays(practiceLogs, now);
+    return { totalSeconds, count, tenseCount, weekCount, streakDays, completedIds };
   }, [practiceLogs]);
 
   const activeRoutineIndex = activeRoutine
@@ -202,13 +256,13 @@ export function PracticeView({
       setSelectedRoutineId(null);
       return;
     }
-    const routine = PRACTICE_ROUTINES.find((r) => r.id === routineId);
+    const routine = localizedRoutines.find((r) => r.id === routineId);
     if (!routine) return;
     setSelectedRoutineId(routineId);
     if (selectedCategory !== 'all') {
       onSelectCategory('all');
     }
-    const items = getRoutineExercises(routine);
+    const items = getLocalizedRoutineExercises(routine, messages);
     const firstPending = items.find((ex) => !todayStats.completedIds.has(ex.id)) ?? items[0];
     if (firstPending) {
       setSelectedId(firstPending.id);
@@ -227,14 +281,10 @@ export function PracticeView({
     try {
       await onLogComplete(entry);
       setTensionNotice(feeling === 'tense');
-      setSavedNotice(
-        feeling === 'tense'
-          ? 'Logged. Stop drilling for now, sip water, and do a gentle silent-laugh release before speaking again.'
-          : 'Session logged to your local device history.'
-      );
+      setSavedNotice(feeling === 'tense' ? p.loggedTenseNotice : p.loggedOkNotice);
     } catch {
       setTensionNotice(true);
-      setSavedNotice('Could not save this practice session to local storage.');
+      setSavedNotice(p.logErrorNotice);
     }
   };
 
@@ -246,14 +296,24 @@ export function PracticeView({
     <div className="container">
       <header className="view-head">
         <div className="view-head__copy">
-          <h1>Guided practice drills</h1>
-          <p className="view-head__sub">
-            Short, structured sessions across SOVT warmup, vocal weight, vocal size, fullness, and prosody.
-          </p>
+          <h1>{p.heading}</h1>
+          <p className="view-head__sub">{p.sub}</p>
         </div>
 
-        <div className="practice-today num" role="status" aria-live="polite">
-          {formatTodayLogged(todayStats.totalSeconds, todayStats.count)}
+        <div className="practice-summary-pills">
+          <div className="practice-today num" role="status" aria-live="polite">
+            {formatTodayLogged(todayStats.totalSeconds, todayStats.count, p, t)}
+          </div>
+          {todayStats.streakDays >= 2 && (
+            <div className="practice-today practice-today--accent num">
+              {t(p.streakDays, { days: todayStats.streakDays })}
+            </div>
+          )}
+          {todayStats.weekCount > 0 && (
+            <div className="practice-today num">
+              {t(p.weekSessions, { count: todayStats.weekCount })}
+            </div>
+          )}
         </div>
       </header>
 
@@ -262,13 +322,13 @@ export function PracticeView({
         <div className="alert-banner alert-banner--warn" role="status">
           <AlertTriangle size={20} aria-hidden="true" />
           <div className="alert-banner__body">
-            <span className="alert-banner__title">Vocal rest reminder</span>
+            <span className="alert-banner__title">{p.restReminderTitle}</span>
             <span>
               {todayStats.totalSeconds >= DAILY_REST_REMINDER_SECONDS && todayStats.tenseCount > 0
-                ? `You have logged ${todayMinutes} minutes and throat tension today. Pause active drilling, hydrate, and rest your voice before continuing.`
+                ? t(p.restBoth, { mins: todayMinutes })
                 : todayStats.totalSeconds >= DAILY_REST_REMINDER_SECONDS
-                  ? `You have logged ${todayMinutes} minutes of practice today. Short 5 to 15 minute blocks protect vocal fold endurance; hydrate and rest before doing more.`
-                  : 'You logged throat tension earlier today. Keep remaining work to gentle SOVT warmups or rest your voice and hydrate.'}
+                  ? t(p.restTime, { mins: todayMinutes })
+                  : p.restTense}
             </span>
           </div>
         </div>
@@ -277,20 +337,38 @@ export function PracticeView({
       {/* Structured Daily Practice Routines */}
       <section className="routine-band" aria-labelledby="routines-heading">
         <div className="routine-band__head">
-          <h2 id="routines-heading">Daily practice routines</h2>
+          <h2 id="routines-heading">{p.routinesHeading}</h2>
           {activeRoutine && (
-            <button
-              type="button"
-              className="btn btn--quiet"
-              onClick={() => setSelectedRoutineId(null)}
-            >
-              Close routine
-            </button>
+            <div className="toolbar-row">
+              {routineExercises[0] && (
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  onClick={() =>
+                    onLaunchInStudio(
+                      routineExercises.find((ex) => ex.id === activeExercise.id) ??
+                        routineExercises[0],
+                      activeRoutine.id
+                    )
+                  }
+                >
+                  <Mic size={15} aria-hidden="true" />
+                  <span>{p.launchRoutineInStudio}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={() => setSelectedRoutineId(null)}
+              >
+                {p.closeRoutine}
+              </button>
+            </div>
           )}
         </div>
 
-        <div className="routine-grid" role="group" aria-label="Choose a guided daily routine">
-          {PRACTICE_ROUTINES.map((routine) => {
+        <div className="routine-grid" role="group" aria-label={p.chooseRoutineAria}>
+          {localizedRoutines.map((routine) => {
             const isSelected = routine.id === selectedRoutineId;
             const totalMin = Math.round(getRoutineDurationSec(routine) / 60);
             const doneToday = routine.exerciseIds.filter((id) =>
@@ -306,8 +384,8 @@ export function PracticeView({
               >
                 <span className="routine-btn__title">{routine.title}</span>
                 <span className="routine-btn__meta num">
-                  {routine.exerciseIds.length} drills ({totalMin} min)
-                  {doneToday > 0 ? `, ${doneToday} done` : ''}
+                  {t(p.routineMeta, { count: routine.exerciseIds.length, mins: totalMin })}
+                  {doneToday > 0 ? t(p.routineDoneSuffix, { done: doneToday }) : ''}
                 </span>
               </button>
             );
@@ -317,7 +395,10 @@ export function PracticeView({
         {activeRoutine && routineExercises.length > 0 && (
           <>
             <p className="routine-focus">{activeRoutine.focus}</p>
-            <ol className="routine-steps" aria-label={`${activeRoutine.title} drill order`}>
+            <ol
+              className="routine-steps"
+              aria-label={t(p.routineOrderAria, { title: activeRoutine.title })}
+            >
               {routineExercises.map((ex, idx) => {
                 const isCurrent = ex.id === activeExercise.id;
                 const isDoneToday = todayStats.completedIds.has(ex.id);
@@ -335,9 +416,9 @@ export function PracticeView({
                       <span className="num">{idx + 1}.</span>
                       <span>{ex.title}</span>
                       {isDoneToday && (
-                        <span className="routine-step-btn__done" aria-label="Completed today">
+                        <span className="routine-step-btn__done" aria-label={p.routineDoneAria}>
                           <Check size={14} aria-hidden="true" />
-                          <span>Done</span>
+                          <span>{p.routineDoneLabel}</span>
                         </span>
                       )}
                     </button>
@@ -350,7 +431,7 @@ export function PracticeView({
       </section>
 
       {/* URL-synced category filter bar */}
-      <div className="filter-bar" role="group" aria-label="Filter drills by training pillar">
+      <div className="filter-bar" role="group" aria-label={p.filterAria}>
         {CATEGORIES.map((cat) => (
           <button
             key={cat}
@@ -359,17 +440,18 @@ export function PracticeView({
             aria-pressed={selectedCategory === cat}
             onClick={() => onSelectCategory(cat)}
           >
-            {CATEGORY_LABELS[cat]}
+            {p.categories[cat]}
           </button>
         ))}
       </div>
 
       <div className="practice-layout">
         {/* Left: Ruled exercise listing */}
-        <section className="ruled-list" aria-label="Exercise list">
+        <section className="ruled-list" aria-label={p.exerciseListAria}>
           {filteredExercises.map((ex) => {
             const count = completionCounts.get(ex.id) ?? 0;
             const isSelected = ex.id === activeExercise.id;
+            const showStarterTag = practiceLogs.length === 0 && ex.id === 'sovt-lip-trill';
             return (
               <button
                 key={ex.id}
@@ -378,11 +460,16 @@ export function PracticeView({
                 aria-current={isSelected ? 'true' : undefined}
                 onClick={() => setSelectedId(ex.id)}
               >
-                <span className="drill-row__title">{ex.title}</span>
+                <span className="drill-row__title-wrap">
+                  <span className="drill-row__title">{ex.title}</span>
+                  {showStarterTag && (
+                    <span className="take-badge">{p.recommendedBadge}</span>
+                  )}
+                </span>
                 <span className="drill-row__meta">
-                  <span>{CATEGORY_LABELS[ex.category]}</span>
-                  <span className="num">{formatClock(ex.durationSec)}</span>
-                  {count > 0 && <span className="num">{count}x</span>}
+                  <span>{p.categories[ex.category]}</span>
+                  <span className="num ltr-num">{formatClock(ex.durationSec)}</span>
+                  {count > 0 && <span className="num ltr-num">{count}×</span>}
                 </span>
               </button>
             );
@@ -394,19 +481,17 @@ export function PracticeView({
           <div className="runner-panel__head">
             <h2 id="runner-title">{activeExercise.title}</h2>
             <div className="runner-meta">
-              <span>{CATEGORY_LABELS[activeExercise.category]}</span>
-              <span>{activeExercise.level}</span>
-              <span>
-                {activeExercise.mode === 'whisper' ? 'Whisper resonance mode' : 'Voiced speech mode'}
-              </span>
+              <span>{p.categories[activeExercise.category]}</span>
+              <span>{p.levels[activeExercise.level]}</span>
+              <span>{p.modeLabel[activeExercise.mode]}</span>
             </div>
             <p>{activeExercise.goal}</p>
           </div>
 
           <div className="runner-timer">
             <div>
-              <div className="stat-cell__label">Guided pace timer</div>
-              <div className="runner-timer__clock" aria-live="off">
+              <div className="stat-cell__label">{p.paceTimerLabel}</div>
+              <div className="runner-timer__clock ltr-num" aria-live="off">
                 {formatClock(elapsedSec)} / {formatClock(totalSec)}
               </div>
             </div>
@@ -416,27 +501,35 @@ export function PracticeView({
                 className="btn btn--primary"
                 onClick={() => {
                   void triggerLightHaptic();
-                  if (elapsedSec >= totalSec) setElapsedSec(0);
-                  setRunning((r) => !r);
+                  setTimer((prev) => ({
+                    elapsedSec: prev.elapsedSec >= totalSec ? 0 : prev.elapsedSec,
+                    running: !prev.running,
+                    engaged: true,
+                  }));
                 }}
               >
-                {running ? <Pause size={18} aria-hidden="true" /> : <Play size={18} aria-hidden="true" />}
+                {running ? (
+                  <Pause size={18} aria-hidden="true" />
+                ) : (
+                  <Play size={18} aria-hidden="true" />
+                )}
                 <span>
-                  {running ? 'Pause' : elapsedSec > 0 && elapsedSec < totalSec ? 'Resume' : 'Start timer'}
+                  {running
+                    ? p.pause
+                    : elapsedSec > 0 && elapsedSec < totalSec
+                      ? p.resume
+                      : p.startTimer}
                 </span>
               </button>
 
               <button
                 type="button"
                 className="btn btn--quiet"
-                disabled={elapsedSec === 0 && !running}
-                onClick={() => {
-                  setRunning(false);
-                  setElapsedSec(0);
-                }}
+                disabled={elapsedSec === 0 && !running && !engaged}
+                onClick={() => setTimer({ running: false, elapsedSec: 0, engaged: false })}
               >
                 <RotateCcw size={16} aria-hidden="true" />
-                <span>Reset</span>
+                <span>{p.reset}</span>
               </button>
 
               <button
@@ -445,22 +538,32 @@ export function PracticeView({
                 onClick={() => onLaunchInStudio(activeExercise, activeRoutine?.id ?? null)}
               >
                 <Mic size={16} aria-hidden="true" />
-                <span>Open in Studio</span>
+                <span>{p.openInStudio}</span>
               </button>
             </div>
           </div>
 
-          <ol className="step-list" aria-label="Drill steps">
+          <p className="step-list__hint">{p.jumpStepHint}</p>
+          <ol className="step-list" aria-label={p.stepsAria}>
             {stepBounds.map((step, idx) => {
-              const isCurrent = running && idx === currentStepIndex;
+              const isCurrent = (running || elapsedSec > 0 || engaged) && idx === currentStepIndex;
               return (
-                <li
-                  key={step.cue}
-                  className={`step-list__item ${isCurrent ? 'step-list__item--active' : ''}`}
-                >
-                  <span className="step-list__num">{idx + 1}</span>
-                  <span>{step.cue}</span>
-                  <span className="step-list__sec">{step.durationSec}s</span>
+                <li key={`${activeExercise.id}-step-${idx}`}>
+                  <button
+                    type="button"
+                    className={`step-list__item step-list__btn ${isCurrent ? 'step-list__item--active' : ''}`}
+                    aria-current={isCurrent ? 'step' : undefined}
+                    onClick={() => {
+                      void triggerLightHaptic();
+                      setTimer((prev) => ({ ...prev, elapsedSec: step.start, engaged: true }));
+                    }}
+                  >
+                    <span className="step-list__num">{idx + 1}</span>
+                    <span>{step.cue}</span>
+                    <span className="step-list__sec">
+                      {t(messages.journal.durationSecUnit, { sec: step.durationSec })}
+                    </span>
+                  </button>
                 </li>
               );
             })}
@@ -468,21 +571,21 @@ export function PracticeView({
 
           <div className="runner-note">
             <div>
-              <h3>Practice cue</h3>
+              <h3>{p.practiceCue}</h3>
               <p>{activeExercise.samplePrompt}</p>
             </div>
             <div>
-              <h3>Why this works</h3>
+              <h3>{p.whyWorks}</h3>
               <p>{activeExercise.science}</p>
             </div>
             <div>
-              <h3>Strain check</h3>
+              <h3>{p.strainCheck}</h3>
               <p>{activeExercise.watchFor}</p>
             </div>
           </div>
 
           <div className="runner-checkin">
-            <h3>How did your throat feel after this drill?</h3>
+            <h3>{p.checkinHeading}</h3>
             <div className="toolbar-row">
               <button
                 type="button"
@@ -490,21 +593,21 @@ export function PracticeView({
                 onClick={() => void handleLog('relaxed')}
               >
                 <Check size={16} aria-hidden="true" />
-                <span>Relaxed</span>
+                <span>{p.relaxed}</span>
               </button>
               <button
                 type="button"
                 className="btn btn--quiet"
                 onClick={() => void handleLog('neutral')}
               >
-                <span>Neutral</span>
+                <span>{p.neutral}</span>
               </button>
               <button
                 type="button"
                 className="btn btn--quiet"
                 onClick={() => void handleLog('tense')}
               >
-                <span>Felt tension</span>
+                <span>{p.feltTension}</span>
               </button>
               {nextRoutineExercise && (
                 <button
@@ -512,8 +615,8 @@ export function PracticeView({
                   className="btn btn--quiet"
                   onClick={() => setSelectedId(nextRoutineExercise.id)}
                 >
-                  <span>Next in routine</span>
-                  <ChevronRight size={16} aria-hidden="true" />
+                  <span>{p.nextInRoutine}</span>
+                  <ChevronRight size={16} className="icon-dir" aria-hidden="true" />
                 </button>
               )}
             </div>

@@ -1,5 +1,5 @@
 import type { AcousticFrame, VoiceTargets } from '../audio/types';
-import { quadrantLabel } from '../audio/analyzer';
+import { useI18n } from '../i18n/index';
 
 export interface MatrixPoint {
   size: number;
@@ -34,6 +34,7 @@ function mapY(weightScore: number): number {
 }
 
 export function FullnessMatrix({ frame, trail, targets, isListening }: FullnessMatrixProps) {
+  const { messages, t } = useI18n();
   const midX = mapX(50);
   const midY = mapY(50);
 
@@ -55,41 +56,60 @@ export function FullnessMatrix({ frame, trail, targets, isListening }: FullnessM
   const cursorX = frame ? mapX(frame.formants.sizeScore) : midX;
   const cursorY = frame ? mapY(frame.weight.weightScore) : midY;
 
+  const inTargetZone = Boolean(
+    hasActiveSignal &&
+      frame &&
+      (isWhisper
+        ? frame.formants.sizeScore >= targets.sizeTargetMin
+        : frame.isVoiced &&
+          frame.formants.sizeScore >= targets.sizeTargetMin &&
+          frame.weight.weightScore <= targets.weightTargetMax &&
+          !frame.weight.isBreathy)
+  );
+
   const trailPoints = !isWhisper
     ? trail
         .map((pt) => `${mapX(pt.size).toFixed(1)},${mapY(pt.weight).toFixed(1)}`)
         .join(' ')
     : '';
 
+  const quadrantText = frame ? messages.quadrants[frame.quadrant].label : '';
+
   const statusText = !isListening
-    ? 'Microphone off'
+    ? messages.matrix.micOff
     : !frame?.isActive
-      ? 'Listening for voice'
+      ? messages.matrix.listening
       : isWhisper
-        ? `Whisper size ${Math.round(frame.formants.sizeScore)} / 100`
+        ? t(messages.matrix.whisperSize, { size: Math.round(frame.formants.sizeScore) })
         : !frame.isVoiced
-          ? `Unvoiced size ${Math.round(frame.formants.sizeScore)} / 100`
-          : quadrantLabel(frame.quadrant);
+          ? t(messages.matrix.unvoicedSize, { size: Math.round(frame.formants.sizeScore) })
+          : quadrantText;
 
   const ariaSummary =
     hasActiveSignal && frame
       ? isWhisper
-        ? `Whisper vocal size meter: size ${Math.round(frame.formants.sizeScore)} out of 100. Vocal weight is paused during whisper drills.`
-        : `Vocal fullness chart: size ${Math.round(frame.formants.sizeScore)} out of 100, weight ${Math.round(frame.weight.weightScore)} out of 100, currently in ${quadrantLabel(frame.quadrant)}.`
-      : 'Vocal fullness chart comparing vocal size from large to small against vocal weight from heavy to light. Target region is upper right, small and light.';
+        ? t(messages.matrix.ariaWhisper, { size: Math.round(frame.formants.sizeScore) })
+        : t(messages.matrix.ariaVoiced, {
+            size: Math.round(frame.formants.sizeScore),
+            weight: Math.round(frame.weight.weightScore),
+            quadrant: quadrantText,
+          })
+      : messages.matrix.ariaDefault;
 
   return (
     <section className="matrix-panel" aria-labelledby="matrix-heading">
       <div className="matrix-panel__head">
-        <h2 id="matrix-heading">Fullness matrix</h2>
-        <span className="matrix-status" role="status" aria-live="polite">
-          {statusText}
-        </span>
+        <h2 id="matrix-heading">{messages.matrix.heading}</h2>
+        <div className="matrix-status-wrap" role="status" aria-live="polite">
+          {inTargetZone && <span className="target-pill">{messages.matrix.inTargetBadge}</span>}
+          <span className="matrix-status">{statusText}</span>
+        </div>
       </div>
 
       <div className="matrix-stage grain-plate">
         <svg
           className="matrix-svg"
+          direction="ltr"
           viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
           role="img"
           aria-label={ariaSummary}
@@ -123,25 +143,25 @@ export function FullnessMatrix({ frame, trail, targets, isListening }: FullnessM
           <line className="matrix-axis" x1={PAD_L} y1={midY} x2={PAD_L + PLOT_W} y2={midY} />
 
           {/* Quadrant labels kept strictly clear of the overprint overlap strip */}
-          <text className="matrix-label" x={PAD_L + 10} y={PAD_T + 20}>
-            Large + light
+          <text className="matrix-label" x={PAD_L + 10} y={PAD_T + 20} textAnchor="start">
+            {messages.quadrants['large-light'].shortTitle}
           </text>
-          <text className="matrix-sublabel" x={PAD_L + 10} y={PAD_T + 35}>
-            Hollow or airy
+          <text className="matrix-sublabel" x={PAD_L + 10} y={PAD_T + 35} textAnchor="start">
+            {messages.quadrants['large-light'].shortSub}
           </text>
 
           <text className="matrix-label" x={PAD_L + PLOT_W - 10} y={PAD_T + 20} textAnchor="end">
-            Small + light
+            {messages.quadrants['small-light'].shortTitle}
           </text>
           <text className="matrix-sublabel" x={PAD_L + PLOT_W - 10} y={PAD_T + 35} textAnchor="end">
-            Balanced target
+            {messages.quadrants['small-light'].shortSub}
           </text>
 
-          <text className="matrix-label" x={PAD_L + 10} y={PAD_T + PLOT_H - 24}>
-            Large + heavy
+          <text className="matrix-label" x={PAD_L + 10} y={PAD_T + PLOT_H - 24} textAnchor="start">
+            {messages.quadrants['large-heavy'].shortTitle}
           </text>
-          <text className="matrix-sublabel" x={PAD_L + 10} y={PAD_T + PLOT_H - 9}>
-            Baseline chest
+          <text className="matrix-sublabel" x={PAD_L + 10} y={PAD_T + PLOT_H - 9} textAnchor="start">
+            {messages.quadrants['large-heavy'].shortSub}
           </text>
 
           <text
@@ -150,7 +170,7 @@ export function FullnessMatrix({ frame, trail, targets, isListening }: FullnessM
             y={PAD_T + PLOT_H - 24}
             textAnchor="end"
           >
-            Small + heavy
+            {messages.quadrants['small-heavy'].shortTitle}
           </text>
           <text
             className="matrix-sublabel"
@@ -158,7 +178,7 @@ export function FullnessMatrix({ frame, trail, targets, isListening }: FullnessM
             y={PAD_T + PLOT_H - 9}
             textAnchor="end"
           >
-            Overfull or pressed
+            {messages.quadrants['small-heavy'].shortSub}
           </text>
 
           {/* Left Y-axis weight labels (vertical, properly anchored to top & bottom halves) */}
@@ -169,7 +189,7 @@ export function FullnessMatrix({ frame, trail, targets, isListening }: FullnessM
             textAnchor="end"
             transform={`rotate(-90 16 ${PAD_T + 14})`}
           >
-            Lighter weight
+            {messages.matrix.axisLighter}
           </text>
           <text
             className="matrix-sublabel"
@@ -178,15 +198,15 @@ export function FullnessMatrix({ frame, trail, targets, isListening }: FullnessM
             textAnchor="start"
             transform={`rotate(-90 16 ${PAD_T + PLOT_H - 10})`}
           >
-            Heavier weight
+            {messages.matrix.axisHeavier}
           </text>
 
           {/* Bottom X-axis vocal size labels */}
-          <text className="matrix-sublabel" x={PAD_L} y={VIEW_H - 9}>
-            Large size (dark)
+          <text className="matrix-sublabel" x={PAD_L} y={VIEW_H - 9} textAnchor="start">
+            {messages.matrix.axisLarge}
           </text>
           <text className="matrix-sublabel" x={PAD_L + PLOT_W} y={VIEW_H - 9} textAnchor="end">
-            Small size (bright)
+            {messages.matrix.axisSmall}
           </text>
 
           {/* Live trail (voiced 2D mode only) */}
@@ -260,11 +280,11 @@ export function FullnessMatrix({ frame, trail, targets, isListening }: FullnessM
       <div className="matrix-legend">
         <div className="matrix-legend__item">
           <span className="swatch swatch--sky" aria-hidden="true" />
-          <span>Pass 1: target small + light zone</span>
+          <span>{messages.matrix.legendSky}</span>
         </div>
         <div className="matrix-legend__item">
           <span className="swatch swatch--pink" aria-hidden="true" />
-          <span>Pass 2: overfull strain zone</span>
+          <span>{messages.matrix.legendPink}</span>
         </div>
       </div>
     </section>

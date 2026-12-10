@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MicEngineCallbacks } from '../audio/engine';
@@ -8,7 +8,9 @@ import { encodeWavPcm16 } from '../audio/wav';
 const mockState = vi.hoisted(() => ({
   callbacks: null as MicEngineCallbacks | null,
   stopSamples: new Float32Array(16000),
-  playReferenceTone: vi.fn(async () => {}),
+  playReferenceTone: vi.fn(
+    async (_freqHz?: number, _durationSec?: number, _onEnded?: () => void) => {}
+  ),
   stopReferenceTone: vi.fn(),
 }));
 
@@ -39,8 +41,8 @@ vi.mock('../audio/engine', () => ({
       };
     }
     cancelRecording() {}
-    async playReferenceTone() {
-      return mockState.playReferenceTone();
+    async playReferenceTone(freqHz?: number, durationSec?: number, onEnded?: () => void) {
+      return mockState.playReferenceTone(freqHz, durationSec, onEnded);
     }
     stopReferenceTone() {
       mockState.stopReferenceTone();
@@ -147,5 +149,204 @@ describe('StudioView live readouts & post-take feeling flow', () => {
     // Updating feeling must NOT recreate/revoke the playback Blob URL and cut off listening
     expect(createUrlSpy.mock.calls.length).toBe(urlCallsBeforeFeeling);
     createUrlSpy.mockRestore();
+  });
+
+  it('auditions a short preview chime on semitone step when idle, suppresses chime while recording, and stops preview chime before recording', async () => {
+    const user = userEvent.setup();
+    const updatedHz: number[] = [];
+
+    render(
+      <StudioView
+        targets={DEFAULT_TARGETS}
+        customPrompt=""
+        activeExercise={null}
+        activeRoutine={null}
+        routineStepIndex={-1}
+        routineLength={0}
+        hasNextRoutineExercise={false}
+        anchorTake={null}
+        onClearExercise={() => {}}
+        onNextRoutineExercise={() => {}}
+        onUnpinAnchor={() => {}}
+        onUpdateReferenceTone={(hz) => updatedHz.push(hz)}
+        onTakeSaved={async () => {}}
+        onUpdateTakeFeeling={async () => {}}
+        onLogComplete={async () => {}}
+        onGoToJournal={() => {}}
+      />
+    );
+
+    // Stepping up while idle auditions a short 0.55s chime at the new semitone (~208 Hz)
+    await user.click(screen.getByRole('button', { name: /raise reference tone one semitone/i }));
+    expect(updatedHz).toEqual([208]);
+    expect(mockState.playReferenceTone).toHaveBeenCalledTimes(1);
+    expect(mockState.playReferenceTone.mock.calls[0][0]).toBe(208);
+    expect(mockState.playReferenceTone.mock.calls[0][1]).toBeCloseTo(0.55, 2);
+
+    // Starting recording while preview chime is active MUST stop the chime so it does not bleed in
+    await user.click(screen.getByRole('button', { name: /record take/i }));
+    expect(mockState.stopReferenceTone).toHaveBeenCalledTimes(1);
+
+    // Stepping while recording updates pitch target WITHOUT playing a chime
+    mockState.playReferenceTone.mockClear();
+    await user.click(screen.getByRole('button', { name: /lower reference tone one semitone/i }));
+    expect(updatedHz[updatedHz.length - 1]).toBe(185);
+    expect(mockState.playReferenceTone).not.toHaveBeenCalled();
+  });
+
+  it('discards a quick test take from Studio playback bar with reversible Undo and handles delete failure cleanly', async () => {
+    const user = userEvent.setup();
+    const deletedIds: string[] = [];
+    const restoredTakes: Array<{ id: string; restoreAnchor?: boolean }> = [];
+    let failNextDelete = true;
+
+    render(
+      <StudioView
+        targets={DEFAULT_TARGETS}
+        customPrompt=""
+        activeExercise={null}
+        activeRoutine={null}
+        routineStepIndex={-1}
+        routineLength={0}
+        hasNextRoutineExercise={false}
+        anchorTake={null}
+        onClearExercise={() => {}}
+        onNextRoutineExercise={() => {}}
+        onUnpinAnchor={() => {}}
+        onTakeSaved={async () => {}}
+        onDeleteTake={async (id) => {
+          if (failNextDelete) {
+            failNextDelete = false;
+            throw new Error('storage error');
+          }
+          deletedIds.push(id);
+        }}
+        onRestoreTake={async (take, restoreAnchor) => {
+          restoredTakes.push({ id: take.id, restoreAnchor });
+        }}
+        onUpdateTakeFeeling={async () => {}}
+        onLogComplete={async () => {}}
+        onGoToJournal={() => {}}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /record take/i }));
+    await user.click(screen.getByRole('button', { name: /stop \(/i }));
+    expect(await screen.findByRole('region', { name: /latest recorded take/i })).toBeInTheDocument();
+
+    // Error path: failed deletion keeps the take visible and surfaces error notice WITHOUT false "Recording not saved" title
+    await user.click(screen.getByRole('button', { name: /discard/i }));
+    expect(await screen.findByText(/could not delete this take/i)).toBeInTheDocument();
+    expect(screen.queryByText(/recording not saved/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /latest recorded take/i })).toBeInTheDocument();
+
+    // Success path: discards take cleanly and offers Undo
+    await user.click(screen.getByRole('button', { name: /discard/i }));
+    expect(deletedIds).toHaveLength(1);
+    expect(screen.queryByRole('region', { name: /latest recorded take/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/discarded .* from local storage/i)).toBeInTheDocument();
+
+    // Undo restores the take right back to Studio's playback bar
+    await user.click(screen.getByRole('button', { name: /^undo$/i }));
+    expect(restoredTakes).toEqual([{ id: deletedIds[0], restoreAnchor: false }]);
+    expect(await screen.findByRole('region', { name: /latest recorded take/i })).toBeInTheDocument();
+  });
+
+  it('guards rapid Discard double-click, keeps Undo retryable on restore error, expires Undo after 7s, and stops chime on Tone toggle or take playback', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      let resolveDelete!: () => void;
+      const deleteMock = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveDelete = resolve;
+          })
+      );
+      let failRestoreOnce = true;
+      const restoreMock = vi.fn(async () => {
+        if (failRestoreOnce) {
+          failRestoreOnce = false;
+          throw new Error('temporary IDB error');
+        }
+      });
+
+      const { container } = render(
+        <StudioView
+          targets={DEFAULT_TARGETS}
+          customPrompt=""
+          activeExercise={null}
+          activeRoutine={null}
+          routineStepIndex={-1}
+          routineLength={0}
+          hasNextRoutineExercise={false}
+          anchorTake={null}
+          onClearExercise={() => {}}
+          onNextRoutineExercise={() => {}}
+          onUnpinAnchor={() => {}}
+          onUpdateReferenceTone={() => {}}
+          onTakeSaved={async () => {}}
+          onDeleteTake={deleteMock}
+          onRestoreTake={restoreMock}
+          onUpdateTakeFeeling={async () => {}}
+          onLogComplete={async () => {}}
+          onGoToJournal={() => {}}
+        />
+      );
+
+      // Rapid semitone + followed immediately by center Tone button switches cleanly into active Tone state
+      await user.click(screen.getByRole('button', { name: /raise reference tone one semitone/i }));
+      expect(mockState.playReferenceTone).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: /tone g3/i }));
+      expect(mockState.playReferenceTone).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: /stop tone/i })).toBeInTheDocument();
+      // Stop tone cleanly before recording
+      await user.click(screen.getByRole('button', { name: /stop tone/i }));
+
+      // Record a quick take
+      await user.click(screen.getByRole('button', { name: /record take/i }));
+      await user.click(screen.getByRole('button', { name: /stop \(/i }));
+      expect(await screen.findByRole('region', { name: /latest recorded take/i })).toBeInTheDocument();
+
+      // Playing the recorded take stops an active semitone preview chime so audio streams never overlap
+      mockState.stopReferenceTone.mockClear();
+      await user.click(screen.getByRole('button', { name: /raise reference tone one semitone/i }));
+      const audioEl = container.querySelector('.audio-bar audio') as HTMLAudioElement;
+      expect(audioEl).toBeTruthy();
+      fireEvent.play(audioEl);
+      expect(mockState.stopReferenceTone).toHaveBeenCalledTimes(1);
+
+      // Rapid double-click on Discard only triggers onDeleteTake once while in-flight
+      const discardBtn = screen.getByRole('button', { name: /discard/i });
+      fireEvent.click(discardBtn);
+      fireEvent.click(discardBtn);
+      expect(deleteMock).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        resolveDelete();
+      });
+      expect(await screen.findByRole('button', { name: /^undo$/i })).toBeInTheDocument();
+
+      // Undo failure preserves the Undo button so the user can retry without losing the take
+      await user.click(screen.getByRole('button', { name: /^undo$/i }));
+      expect(restoreMock).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText(/could not save this recording/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^undo$/i })).toBeInTheDocument();
+
+      // Retry Undo succeeds and restores the take
+      await user.click(screen.getByRole('button', { name: /^undo$/i }));
+      expect(restoreMock).toHaveBeenCalledTimes(2);
+      expect(await screen.findByRole('region', { name: /latest recorded take/i })).toBeInTheDocument();
+
+      // Discard again and verify the 7-second Undo timer auto-dismisses the Undo bar
+      deleteMock.mockImplementationOnce(async () => {});
+      await user.click(screen.getByRole('button', { name: /discard/i }));
+      expect(await screen.findByRole('button', { name: /^undo$/i })).toBeInTheDocument();
+      await act(async () => {
+        vi.advanceTimersByTime(7100);
+      });
+      expect(screen.queryByRole('button', { name: /^undo$/i })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

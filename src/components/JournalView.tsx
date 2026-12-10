@@ -7,11 +7,12 @@ import {
   Pause,
   Pin,
   Play,
+  Search,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { quadrantLabel } from '../audio/analyzer';
 import type { PracticeLogEntry, VoiceTake } from '../audio/types';
+import { useI18n, type TranslationMessages } from '../i18n/index';
 import { exportLocalFile } from '../native/exportFile';
 import {
   exportLocalBackup,
@@ -28,7 +29,7 @@ interface JournalViewProps {
   onRetryLoad: () => void;
   onDeleteTake: (id: string) => Promise<void>;
   onRestoreTake: (take: VoiceTake, restoreAnchor?: boolean) => Promise<void>;
-  onUpdateTakeNote: (take: VoiceTake, note: string) => Promise<void>;
+  onUpdateTakeNote: (take: VoiceTake, note: string, title?: string) => Promise<void>;
   onUpdateTakeFeeling: (take: VoiceTake, feeling: 'relaxed' | 'neutral' | 'tense') => Promise<void>;
   onToggleAnchorTake: (takeId: string) => void;
   onClearAll: () => Promise<void>;
@@ -36,25 +37,39 @@ interface JournalViewProps {
   onGoToStudio: () => void;
 }
 
-function formatDate(ts: number): string {
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(ts));
+type TakeFilter = 'all' | 'voiced' | 'whisper' | 'relaxed' | 'pinned';
+
+function formatDate(ts: number, locale: string): string {
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ts));
+  } catch {
+    return new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ts));
+  }
 }
 
 function formatDelta(val: number, unit = ''): string {
   const rounded = Math.round(val);
   const sign = rounded > 0 ? '+' : '';
-  return `${sign}${rounded}${unit}`;
+  return `\u2066${sign}${rounded}${unit}\u2069`;
 }
 
-function formatFeelingLabel(feeling: VoiceTake['feeling']): string {
-  if (feeling === 'relaxed') return 'Throat: relaxed';
-  if (feeling === 'neutral') return 'Throat: neutral';
-  if (feeling === 'tense') return 'Throat: tense';
+function formatFeelingLabel(
+  feeling: VoiceTake['feeling'],
+  j: TranslationMessages['journal']
+): string {
+  if (feeling === 'relaxed') return j.throatRelaxed;
+  if (feeling === 'neutral') return j.throatNeutral;
+  if (feeling === 'tense') return j.throatTense;
   return '';
 }
 
@@ -79,12 +94,13 @@ interface MiniTrendProps {
   yMin: number;
   yMax: number;
   unit: string;
+  ariaLabel: string;
 }
 
-function MiniTrendChart({ title, values, yMin, yMax, unit }: MiniTrendProps) {
+function MiniTrendChart({ title, values, yMin, yMax, unit, ariaLabel }: MiniTrendProps) {
   const w = 360;
   const h = 120;
-  const padL = 42;
+  const padL = 48;
   const padR = 12;
   const padT = 12;
   const padB = 18;
@@ -110,18 +126,19 @@ function MiniTrendChart({ title, values, yMin, yMax, unit }: MiniTrendProps) {
     <div className="trend-card">
       <h3>{title}</h3>
       <svg
-        className="contour-svg"
+        className="contour-svg contour-svg--trend"
+        direction="ltr"
         viewBox={`0 0 ${w} ${h}`}
         role="img"
-        aria-label={`${title} across ${values.length} recorded takes.`}
+        aria-label={ariaLabel}
       >
-        {ticks.map((t) => {
-          const y = mapY(t);
+        {ticks.map((tVal) => {
+          const y = mapY(tVal);
           return (
-            <g key={t}>
+            <g key={tVal}>
               <line className="matrix-gridline" x1={padL} y1={y} x2={padL + plotW} y2={y} />
               <text className="contour-axis-text" x={padL - 6} y={y + 4} textAnchor="end">
-                {t}
+                {tVal}
                 {unit}
               </text>
             </g>
@@ -149,13 +166,23 @@ export function JournalView({
   onImported,
   onGoToStudio,
 }: JournalViewProps) {
+  const { locale, meta, messages, t } = useI18n();
+  const j = messages.journal;
+
   const [selectedAudioId, setSelectedAudioId] = useState<string | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<0.75 | 1>(1);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
+  const [showMoreTrends, setShowMoreTrends] = useState(false);
 
-  // Reversible delete with 7-second Undo bar (interaction-and-states.md)
+  // Search and quick filter state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<TakeFilter>('all');
+
+  // Reversible delete with 7-second Undo bar
   const [pendingUndoTake, setPendingUndoTake] = useState<VoiceTake | null>(null);
   const pendingUndoWasAnchorRef = useRef(false);
   const undoTimerRef = useRef<number | null>(null);
@@ -198,6 +225,12 @@ export function JournalView({
     };
   }, []);
 
+  useEffect(() => {
+    if (audioElRef.current) {
+      audioElRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate, selectedAudioId]);
+
   const handlePlayToggle = (take: VoiceTake) => {
     const audio = audioElRef.current;
     if (!audio) return;
@@ -221,12 +254,13 @@ export function JournalView({
       setSelectedAudioId(take.id);
     }
 
+    audio.playbackRate = playbackRate;
     setPlayingId(take.id);
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {
         setPlayingId(null);
-        setBackupError('Could not play this recording. Check device mute switch or audio output.');
+        setBackupError(j.playbackError);
       });
     }
   };
@@ -239,11 +273,11 @@ export function JournalView({
       const outcome = await exportLocalFile(take.wavBuffer, filename, 'audio/wav');
       setBackupMessage(
         outcome === 'shared'
-          ? `Opened system export sheet for ${filename}.`
-          : `Saved ${filename} to your downloads.`
+          ? t(j.wavShared, { filename })
+          : t(j.wavSaved, { filename })
       );
     } catch {
-      setBackupError('Could not export WAV recording on this device.');
+      setBackupError(j.wavExportError);
     }
   };
 
@@ -301,11 +335,17 @@ export function JournalView({
       );
       setBackupMessage(
         outcome === 'shared'
-          ? `Opened system export sheet for ${payload.takes.length} takes and ${payload.practiceLogs.length} logs.`
-          : `Exported ${payload.takes.length} takes and ${payload.practiceLogs.length} practice logs.`
+          ? t(j.backupShared, {
+              takes: payload.takes.length,
+              logs: payload.practiceLogs.length,
+            })
+          : t(j.backupExported, {
+              takes: payload.takes.length,
+              logs: payload.practiceLogs.length,
+            })
       );
     } catch {
-      setBackupError('Could not create local backup file.');
+      setBackupError(j.backupCreateError);
     }
   };
 
@@ -317,15 +357,11 @@ export function JournalView({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as BackupPayload;
-      const result = await importLocalBackup(parsed);
+      const result = await importLocalBackup(parsed, j.importedFallbackTitle);
       await onImported();
-      setBackupMessage(`Imported ${result.takes} takes and ${result.logs} practice logs.`);
-    } catch (err) {
-      setBackupError(
-        err instanceof Error
-          ? err.message
-          : 'Could not read that backup file. Select a Voicee JSON export.'
-      );
+      setBackupMessage(t(j.backupImported, { takes: result.takes, logs: result.logs }));
+    } catch {
+      setBackupError(j.backupInvalidError);
     } finally {
       event.target.value = '';
     }
@@ -333,47 +369,101 @@ export function JournalView({
 
   const compareTakes = useMemo(() => {
     if (compareIds.length !== 2) return null;
-    const a = takes.find((t) => t.id === compareIds[0]);
-    const b = takes.find((t) => t.id === compareIds[1]);
+    const a = takes.find((tItem) => tItem.id === compareIds[0]);
+    const b = takes.find((tItem) => tItem.id === compareIds[1]);
     if (!a || !b) return null;
-    // Order chronologically so A = earlier, B = newer
     return a.createdAt <= b.createdAt ? [a, b] : [b, a];
   }, [compareIds, takes]);
 
-  const chronologicalTakes = useMemo(() => [...takes].reverse(), [takes]);
-  const pitchTrend = useMemo(
-    () =>
-      chronologicalTakes
-        .filter((t) => isVoicedTakeWithVoice(t))
-        .map((t) => t.summary.medianPitchHz)
-        .filter((v): v is number => v !== null),
-    [chronologicalTakes]
+  const singleCompareTake = useMemo(() => {
+    if (compareIds.length !== 1) return null;
+    return takes.find((tItem) => tItem.id === compareIds[0]) ?? null;
+  }, [compareIds, takes]);
+
+  const chronologicalTakes = useMemo(
+    () => [...takes].sort((a, b) => a.createdAt - b.createdAt),
+    [takes]
   );
-  const fullnessTrend = useMemo(
-    () =>
-      chronologicalTakes
-        .filter((t) => isVoicedTakeWithVoice(t))
-        .map((t) => Math.round(t.summary.meanFullnessScore)),
+  const voicedChronological = useMemo(
+    () => chronologicalTakes.filter((take) => isVoicedTakeWithVoice(take)),
     [chronologicalTakes]
   );
 
-  const selectedAudioTake = takes.find((t) => t.id === selectedAudioId) ?? null;
+  const pitchTrend = useMemo(
+    () =>
+      voicedChronological
+        .map((take) => take.summary.medianPitchHz)
+        .filter((v): v is number => v !== null),
+    [voicedChronological]
+  );
+  const fullnessTrend = useMemo(
+    () => voicedChronological.map((take) => Math.round(take.summary.meanFullnessScore)),
+    [voicedChronological]
+  );
+  const sizeTrend = useMemo(
+    () => voicedChronological.map((take) => Math.round(take.summary.meanSizeScore)),
+    [voicedChronological]
+  );
+  const weightTrend = useMemo(
+    () => voicedChronological.map((take) => Math.round(take.summary.meanWeightScore)),
+    [voicedChronological]
+  );
+
+  const progressSnapshot = useMemo(() => {
+    if (voicedChronological.length < 2) return null;
+    const first = voicedChronological[0];
+    const latest = voicedChronological[voicedChronological.length - 1];
+    return {
+      first,
+      latest,
+      count: voicedChronological.length,
+      pitchDelta: (latest.summary.medianPitchHz ?? 0) - (first.summary.medianPitchHz ?? 0),
+      sizeDelta: latest.summary.meanSizeScore - first.summary.meanSizeScore,
+      weightDelta: latest.summary.meanWeightScore - first.summary.meanWeightScore,
+      fullnessDelta: latest.summary.meanFullnessScore - first.summary.meanFullnessScore,
+    };
+  }, [voicedChronological]);
+
+  const filteredTakes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return takes.filter((take) => {
+      if (activeFilter === 'voiced' && take.summary.mode === 'whisper') return false;
+      if (activeFilter === 'whisper' && take.summary.mode !== 'whisper') return false;
+      if (activeFilter === 'relaxed' && take.feeling !== 'relaxed') return false;
+      if (activeFilter === 'pinned' && take.id !== anchorTakeId) return false;
+      if (q) {
+        const hay = `${take.title} ${take.note} ${take.promptText}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [takes, searchQuery, activeFilter, anchorTakeId]);
+
+  const selectedAudioTake = takes.find((take) => take.id === selectedAudioId) ?? null;
   const hasAnyLocalData = takes.length > 0 || practiceLogs.length > 0;
+
+  const confirmWord = meta.deleteConfirmWord;
+  const clearConfirmValid = (() => {
+    const trimmed = clearConfirmText.trim();
+    if (!trimmed) return false;
+    return (
+      trimmed.toUpperCase() === 'DELETE' ||
+      trimmed.toLowerCase() === confirmWord.toLowerCase()
+    );
+  })();
 
   return (
     <div className="container">
       <header className="view-head">
         <div className="view-head__copy">
-          <h1>Voice journal</h1>
-          <p className="view-head__sub">
-            Private on-device recordings and acoustic history. Audio stays in local IndexedDB and never leaves your phone.
-          </p>
+          <h1>{j.heading}</h1>
+          <p className="view-head__sub">{j.sub}</p>
         </div>
 
         <div className="toolbar-row">
           <button type="button" className="btn btn--quiet" onClick={() => void handleExportBackup()}>
             <Download size={16} aria-hidden="true" />
-            <span>Export backup</span>
+            <span>{j.exportBackup}</span>
           </button>
           <button
             type="button"
@@ -381,7 +471,7 @@ export function JournalView({
             onClick={() => importInputRef.current?.click()}
           >
             <Upload size={16} aria-hidden="true" />
-            <span>Import backup</span>
+            <span>{j.importBackup}</span>
           </button>
           <input
             ref={importInputRef}
@@ -389,7 +479,7 @@ export function JournalView({
             accept="application/json"
             hidden
             tabIndex={-1}
-            aria-label="Import Voicee JSON backup"
+            aria-label={j.importAria}
             onChange={(e) => void handleImportFile(e)}
           />
         </div>
@@ -414,9 +504,9 @@ export function JournalView({
 
       {pendingUndoTake && (
         <div className="undo-bar" role="status">
-          <span>Removed recording “{pendingUndoTake.title}”.</span>
+          <span>{t(j.undoRemoved, { title: pendingUndoTake.title })}</span>
           <button type="button" className="btn btn--quiet" onClick={() => void handleUndoDelete()}>
-            Undo delete
+            {j.undoDelete}
           </button>
         </div>
       )}
@@ -425,12 +515,12 @@ export function JournalView({
       <div
         className="audio-bar"
         role="region"
-        aria-label="Active recording playback"
+        aria-label={j.playbackAria}
         hidden={!selectedAudioTake}
       >
         <strong>
-          {playingId ? 'Playing: ' : 'Ready: '}
-          {selectedAudioTake?.title ?? 'Selected recording'}
+          {playingId ? j.playingPrefix : j.readyPrefix}
+          {selectedAudioTake?.title ?? j.selectedFallback}
         </strong>
         <audio
           ref={audioElRef}
@@ -441,11 +531,24 @@ export function JournalView({
           onPause={() => setPlayingId(null)}
           onEnded={() => setPlayingId(null)}
         />
+        <div className="seg" role="group" aria-label={j.speedAria}>
+          {([0.75, 1] as const).map((rate) => (
+            <button
+              key={rate}
+              type="button"
+              className="seg__btn seg__btn--compact num ltr-num"
+              aria-pressed={playbackRate === rate}
+              onClick={() => setPlaybackRate(rate)}
+            >
+              {rate}×
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* State 1: Loading skeleton */}
       {loading && (
-        <div className="skeleton-list" aria-busy="true" aria-label="Loading local voice journal">
+        <div className="skeleton-list" aria-busy="true" aria-label={j.loadingAria}>
           <div className="skeleton-row" />
           <div className="skeleton-row" />
           <div className="skeleton-row" />
@@ -457,11 +560,11 @@ export function JournalView({
         <div className="alert-banner alert-banner--error" role="alert">
           <AlertTriangle size={20} aria-hidden="true" />
           <div className="alert-banner__body">
-            <span className="alert-banner__title">Could not read local recordings</span>
+            <span className="alert-banner__title">{j.loadErrorTitle}</span>
             <span>{loadError}</span>
           </div>
           <button type="button" className="btn btn--secondary" onClick={onRetryLoad}>
-            Retry
+            {j.retry}
           </button>
         </div>
       )}
@@ -469,19 +572,18 @@ export function JournalView({
       {/* State 3: Empty state */}
       {!loading && !loadError && takes.length === 0 && (
         <section className="empty-state" aria-labelledby="empty-journal-heading">
-          <h2 id="empty-journal-heading">No recordings saved yet</h2>
-          <p>
-            Bone conduction makes your voice sound darker inside your own head than it sounds to listeners.
-            Recording a ten-second take in Studio is the fastest way to hear your real size, weight, and progress over weeks.
-          </p>
+          <h2 id="empty-journal-heading">{j.emptyHeading}</h2>
+          <p>{j.emptyBody}</p>
           {practiceLogs.length > 0 && (
             <p className="stat-cell__meta">
-              You have completed {practiceLogs.length} guided drill{practiceLogs.length === 1 ? '' : 's'} on this device.
+              {practiceLogs.length === 1
+                ? j.emptyLogsNoteOne
+                : t(j.emptyLogsNoteMany, { count: practiceLogs.length })}
             </p>
           )}
           <button type="button" className="btn btn--primary" onClick={onGoToStudio}>
             <Mic size={18} aria-hidden="true" />
-            <span>Open Studio to record</span>
+            <span>{j.openStudioToRecord}</span>
           </button>
         </section>
       )}
@@ -489,27 +591,124 @@ export function JournalView({
       {/* State 4: Full state */}
       {!loading && !loadError && takes.length > 0 && (
         <>
+          {/* Progress snapshot when >= 2 real voiced takes exist (yields space to active A/B comparison) */}
+          {progressSnapshot && !compareTakes && (
+            <section className="progress-banner" aria-labelledby="progress-heading">
+              <div className="progress-banner__head">
+                <h2 id="progress-heading">{j.progressTitle}</h2>
+                <p className="stat-cell__meta">
+                  {t(j.progressSub, {
+                    first: progressSnapshot.first.title,
+                    latest: progressSnapshot.latest.title,
+                    count: progressSnapshot.count,
+                  })}
+                </p>
+              </div>
+              <div className="progress-metrics">
+                <div className="progress-metric">
+                  <span className="stat-cell__label">{j.progressPitch}</span>
+                  <span className="progress-metric__val">
+                    <span className="ltr-num">
+                      {formatDelta(progressSnapshot.pitchDelta, '\u00A0Hz')}
+                    </span>
+                  </span>
+                </div>
+                <div className="progress-metric">
+                  <span className="stat-cell__label">{j.progressSize}</span>
+                  <span className="progress-metric__val">
+                    <span className="ltr-num">{formatDelta(progressSnapshot.sizeDelta)}</span>
+                  </span>
+                </div>
+                <div className="progress-metric">
+                  <span className="stat-cell__label">{j.progressWeight}</span>
+                  <span className="progress-metric__val">
+                    <span className="ltr-num">{formatDelta(progressSnapshot.weightDelta)}</span>
+                  </span>
+                </div>
+                <div className="progress-metric">
+                  <span className="stat-cell__label">{j.progressFullness}</span>
+                  <span className="progress-metric__val">
+                    <span className="ltr-num">
+                      {formatDelta(progressSnapshot.fullnessDelta, '%')}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Trend small-multiples only when >= 2 real voiced recordings exist */}
           {(pitchTrend.length >= 2 || fullnessTrend.length >= 2) && (
-            <div className="trend-grid">
-              {pitchTrend.length >= 2 && (
-                <MiniTrendChart
-                  title="Median pitch across takes"
-                  values={pitchTrend}
-                  yMin={100}
-                  yMax={300}
-                  unit=" Hz"
-                />
+            <div className="trends-section">
+              <div className="trend-grid">
+                {pitchTrend.length >= 2 && (
+                  <MiniTrendChart
+                    title={j.trendPitch}
+                    values={pitchTrend}
+                    yMin={100}
+                    yMax={300}
+                    unit=" Hz"
+                    ariaLabel={t(j.trendAria, { title: j.trendPitch, count: pitchTrend.length })}
+                  />
+                )}
+                {fullnessTrend.length >= 2 && (
+                  <MiniTrendChart
+                    title={j.trendFullness}
+                    values={fullnessTrend}
+                    yMin={0}
+                    yMax={100}
+                    unit="%"
+                    ariaLabel={t(j.trendAria, {
+                      title: j.trendFullness,
+                      count: fullnessTrend.length,
+                    })}
+                  />
+                )}
+                {showMoreTrends && sizeTrend.length >= 2 && (
+                  <MiniTrendChart
+                    title={j.trendSize}
+                    values={sizeTrend}
+                    yMin={0}
+                    yMax={100}
+                    unit=""
+                    ariaLabel={t(j.trendAria, { title: j.trendSize, count: sizeTrend.length })}
+                  />
+                )}
+                {showMoreTrends && weightTrend.length >= 2 && (
+                  <MiniTrendChart
+                    title={j.trendWeight}
+                    values={weightTrend}
+                    yMin={0}
+                    yMax={100}
+                    unit=""
+                    ariaLabel={t(j.trendAria, { title: j.trendWeight, count: weightTrend.length })}
+                  />
+                )}
+              </div>
+              {sizeTrend.length >= 2 && (
+                <div className="trends-toggle">
+                  <button
+                    type="button"
+                    className="btn btn--quiet"
+                    aria-expanded={showMoreTrends}
+                    onClick={() => setShowMoreTrends((v) => !v)}
+                  >
+                    {showMoreTrends ? j.hideMoreTrends : j.showMoreTrends}
+                  </button>
+                </div>
               )}
-              {fullnessTrend.length >= 2 && (
-                <MiniTrendChart
-                  title="Fullness balance across takes"
-                  values={fullnessTrend}
-                  yMin={0}
-                  yMax={100}
-                  unit="%"
-                />
-              )}
+            </div>
+          )}
+
+          {/* Friendly prompt when 1 of 2 takes is selected for A/B compare */}
+          {singleCompareTake && (
+            <div className="alert-banner alert-banner--ok" role="status">
+              <div className="alert-banner__body">
+                <span>{t(j.comparePickOneMore, { title: singleCompareTake.title })}</span>
+              </div>
+              <button type="button" className="btn btn--quiet" onClick={() => setCompareIds([])}>
+                {j.clearCompare}
+              </button>
             </div>
           )}
 
@@ -517,19 +716,19 @@ export function JournalView({
           {compareTakes && (
             <section className="compare-panel" aria-labelledby="compare-heading">
               <div className="toolbar-row">
-                <h2 id="compare-heading">Side-by-side A/B comparison</h2>
+                <h2 id="compare-heading">{j.compareHeading}</h2>
                 <button
                   type="button"
                   className="btn btn--quiet"
                   onClick={() => setCompareIds([])}
                 >
-                  Clear comparison
+                  {j.clearCompare}
                 </button>
               </div>
               <div className="compare-grid">
                 {[
-                  { take: compareTakes[0], label: 'Earlier take (A)', slot: 'A' },
-                  { take: compareTakes[1], label: 'Newer take (B)', slot: 'B' },
+                  { take: compareTakes[0], label: j.earlierTakeA, slot: 'A' },
+                  { take: compareTakes[1], label: j.newerTakeB, slot: 'B' },
                 ].map(({ take, label, slot }) => {
                   const isWhisper = take.summary.mode === 'whisper';
                   const hasVoiced = isVoicedTakeWithVoice(take);
@@ -538,330 +737,455 @@ export function JournalView({
                     <div key={take.id} className="compare-col">
                       <span className="stat-cell__label">{label}</span>
                       <strong>{take.title}</strong>
-                      <span className="stat-cell__meta">{formatDate(take.createdAt)}</span>
+                      <span className="stat-cell__meta">{formatDate(take.createdAt, locale)}</span>
                       {take.feeling && (
-                        <span className="stat-cell__meta">{formatFeelingLabel(take.feeling)}</span>
+                        <span className="stat-cell__meta">
+                          {formatFeelingLabel(take.feeling, j)}
+                        </span>
                       )}
                       <span className="num">
-                        Pitch:{' '}
-                        {isWhisper
-                          ? 'Whisper'
-                          : hasVoiced
-                            ? `${Math.round(take.summary.medianPitchHz!)}\u00A0Hz`
-                            : 'No voice detected'}
+                        {t(j.pitchField, {
+                          value: isWhisper
+                            ? j.whisperTag
+                            : hasVoiced
+                              ? `\u2066${Math.round(take.summary.medianPitchHz!)}\u00A0Hz\u2069`
+                              : j.noVoiceDetected,
+                        })}
                       </span>
                       <span className="num">
                         {isWhisper
                           ? hasSize
-                            ? `Size: ${Math.round(take.summary.meanSizeScore)} (whisper)`
-                            : 'Size: N/A (no signal)'
+                            ? t(j.sizeField, {
+                                value: `${Math.round(take.summary.meanSizeScore)} (${j.whisperTag})`,
+                              })
+                            : t(j.sizeField, { value: j.naNoSignal })
                           : hasVoiced
-                            ? `Size: ${Math.round(take.summary.meanSizeScore)} / Weight: ${Math.round(take.summary.meanWeightScore)}`
-                            : 'Size / Weight: N/A'}
+                            ? `${t(j.sizeField, { value: Math.round(take.summary.meanSizeScore) })} / ${t(j.weightField, { value: Math.round(take.summary.meanWeightScore) })}`
+                            : t(j.sizeWeightField, { value: j.na })}
                       </span>
                       <button
                         type="button"
                         className="btn btn--secondary"
                         onClick={() => handlePlayToggle(take)}
                       >
-                        {playingId === take.id ? `Pause ${slot}` : `Play ${slot}`}
+                        {playingId === take.id
+                          ? t(j.pauseSlot, { slot })
+                          : t(j.playSlot, { slot })}
                       </button>
                     </div>
                   );
                 })}
 
                 <div className="compare-col">
-                  <span className="stat-cell__label">Measured shift (A to B)</span>
+                  <span className="stat-cell__label">{j.measuredShift}</span>
                   <span className="num">
-                    Pitch:{' '}
-                    {isVoicedTakeWithVoice(compareTakes[0]) && isVoicedTakeWithVoice(compareTakes[1])
-                      ? formatDelta(
-                          compareTakes[1].summary.medianPitchHz! -
-                            compareTakes[0].summary.medianPitchHz!,
-                          '\u00A0Hz'
-                        )
-                      : 'N/A'}
+                    {t(j.pitchField, {
+                      value:
+                        isVoicedTakeWithVoice(compareTakes[0]) &&
+                        isVoicedTakeWithVoice(compareTakes[1])
+                          ? formatDelta(
+                              compareTakes[1].summary.medianPitchHz! -
+                                compareTakes[0].summary.medianPitchHz!,
+                              '\u00A0Hz'
+                            )
+                          : j.na,
+                    })}
                   </span>
                   <span className="num">
-                    Size:{' '}
-                    {hasMeasuredSize(compareTakes[0]) && hasMeasuredSize(compareTakes[1])
-                      ? `${formatDelta(compareTakes[1].summary.meanSizeScore - compareTakes[0].summary.meanSizeScore)} (higher is brighter)`
-                      : 'N/A'}
+                    {t(j.sizeField, {
+                      value:
+                        hasMeasuredSize(compareTakes[0]) && hasMeasuredSize(compareTakes[1])
+                          ? t(j.higherBrighter, {
+                              delta: formatDelta(
+                                compareTakes[1].summary.meanSizeScore -
+                                  compareTakes[0].summary.meanSizeScore
+                              ),
+                            })
+                          : j.na,
+                    })}
                   </span>
                   <span className="num">
-                    Weight:{' '}
-                    {compareTakes[0].summary.mode === 'whisper' ||
-                    compareTakes[1].summary.mode === 'whisper'
-                      ? 'N/A (whisper)'
-                      : isVoicedTakeWithVoice(compareTakes[0]) &&
-                          isVoicedTakeWithVoice(compareTakes[1])
-                        ? `${formatDelta(compareTakes[1].summary.meanWeightScore - compareTakes[0].summary.meanWeightScore)} (lower is lighter)`
-                        : 'N/A'}
+                    {t(j.weightField, {
+                      value:
+                        compareTakes[0].summary.mode === 'whisper' ||
+                        compareTakes[1].summary.mode === 'whisper'
+                          ? j.naWhisper
+                          : isVoicedTakeWithVoice(compareTakes[0]) &&
+                              isVoicedTakeWithVoice(compareTakes[1])
+                            ? t(j.lowerLighter, {
+                                delta: formatDelta(
+                                  compareTakes[1].summary.meanWeightScore -
+                                    compareTakes[0].summary.meanWeightScore
+                                ),
+                              })
+                            : j.na,
+                    })}
                   </span>
                   <span className="num">
-                    Fullness:{' '}
-                    {compareTakes[0].summary.mode === 'whisper' ||
-                    compareTakes[1].summary.mode === 'whisper'
-                      ? 'N/A (whisper)'
-                      : isVoicedTakeWithVoice(compareTakes[0]) &&
-                          isVoicedTakeWithVoice(compareTakes[1])
-                        ? formatDelta(
-                            compareTakes[1].summary.meanFullnessScore -
-                              compareTakes[0].summary.meanFullnessScore,
-                            '%'
-                          )
-                        : 'N/A'}
+                    {t(j.fullnessField, {
+                      value:
+                        compareTakes[0].summary.mode === 'whisper' ||
+                        compareTakes[1].summary.mode === 'whisper'
+                          ? j.naWhisper
+                          : isVoicedTakeWithVoice(compareTakes[0]) &&
+                              isVoicedTakeWithVoice(compareTakes[1])
+                            ? formatDelta(
+                                compareTakes[1].summary.meanFullnessScore -
+                                  compareTakes[0].summary.meanFullnessScore,
+                                '%'
+                              )
+                            : j.na,
+                    })}
                   </span>
                 </div>
               </div>
             </section>
           )}
 
-          {/* Ruled takes table (stacks cleanly on mobile) */}
-          <div className="data-table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Recording</th>
-                  <th scope="col">Duration</th>
-                  <th scope="col">Median pitch</th>
-                  <th scope="col">Size / Weight</th>
-                  <th scope="col">Fullness</th>
-                  <th scope="col">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {takes.map((take) => {
-                  const isPlaying = playingId === take.id;
-                  const isCompared = compareIds.includes(take.id);
-                  const isAnchor = anchorTakeId === take.id;
-                  const isEditing = editingNoteId === take.id;
-                  const isWhisperTake = take.summary.mode === 'whisper';
-                  const hasVoiced = isVoicedTakeWithVoice(take);
-                  const hasWhisper = isWhisperTake && take.summary.voicedRatio > 0;
-                  return (
-                    <tr key={take.id}>
-                      <td data-label="Recording">
-                        <div>
-                          <strong>{take.title}</strong>
-                          <div className="stat-cell__meta">{formatDate(take.createdAt)}</div>
-                          {isAnchor && <div className="take-badge">Studio anchor clip</div>}
-                          {take.feeling && !isEditing && (
-                            <div className="stat-cell__meta">{formatFeelingLabel(take.feeling)}</div>
-                          )}
-                          {!isEditing && take.note && (
-                            <div className="stat-cell__meta">Note: {take.note}</div>
-                          )}
-                          {isEditing && (
-                            <div className="take-edit-box">
-                              <div className="toolbar-row">
+          {/* Search & quick filter strip when multiple takes exist */}
+          {takes.length >= 2 && (
+            <div className="journal-filter-bar">
+              <div className="search-field">
+                <Search size={16} className="search-field__icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  className="field__input search-field__input"
+                  value={searchQuery}
+                  placeholder={j.searchPlaceholder}
+                  aria-label={j.searchAria}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+              <div className="toolbar-row" role="group" aria-label={j.searchAria}>
+                {(
+                  [
+                    { id: 'all', label: j.filterAll },
+                    { id: 'voiced', label: j.filterVoiced },
+                    { id: 'whisper', label: j.filterWhisper },
+                    { id: 'relaxed', label: j.filterRelaxed },
+                    { id: 'pinned', label: j.filterPinned },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="filter-chip filter-chip--compact"
+                    aria-pressed={activeFilter === item.id}
+                    onClick={() => setActiveFilter(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {filteredTakes.length === 0 ? (
+            <div className="empty-state">
+              <p>{j.noFilterMatches}</p>
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={() => {
+                  setSearchQuery('');
+                  setActiveFilter('all');
+                }}
+              >
+                {j.clearFilters}
+              </button>
+            </div>
+          ) : (
+            /* Ruled takes table (stacks cleanly on mobile in all 12 languages) */
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{j.colRecording}</th>
+                    <th scope="col">{j.colDuration}</th>
+                    <th scope="col">{j.colPitch}</th>
+                    <th scope="col">{j.colSizeWeight}</th>
+                    <th scope="col">{j.colFullness}</th>
+                    <th scope="col">{j.colActions}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTakes.map((take) => {
+                    const isPlaying = playingId === take.id;
+                    const isCompared = compareIds.includes(take.id);
+                    const isAnchor = anchorTakeId === take.id;
+                    const isEditing = editingNoteId === take.id;
+                    const isWhisperTake = take.summary.mode === 'whisper';
+                    const hasVoiced = isVoicedTakeWithVoice(take);
+                    const hasWhisper = isWhisperTake && take.summary.voicedRatio > 0;
+                    return (
+                      <tr key={take.id}>
+                        <td
+                          data-label={j.colRecording}
+                          className="data-table__cell--primary"
+                        >
+                          <div>
+                            <strong>{take.title}</strong>
+                            <div className="stat-cell__meta">
+                              {formatDate(take.createdAt, locale)}
+                            </div>
+                            {isAnchor && <div className="take-badge">{j.anchorBadge}</div>}
+                            {take.feeling && !isEditing && (
+                              <div className="stat-cell__meta">
+                                {formatFeelingLabel(take.feeling, j)}
+                              </div>
+                            )}
+                            {!isEditing && take.note && (
+                              <div className="stat-cell__meta">
+                                {t(j.notePrefix, { note: take.note })}
+                              </div>
+                            )}
+                            {isEditing && (
+                              <form
+                                className="take-edit-box"
+                                onSubmit={async (e) => {
+                                  e.preventDefault();
+                                  setBackupError('');
+                                  try {
+                                    const cleanTitle = titleDraft.trim() || take.title;
+                                    await onUpdateTakeNote(take, noteDraft.trim(), cleanTitle);
+                                    setEditingNoteId(null);
+                                  } catch {
+                                    setBackupError(j.saveNoteError);
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') {
+                                    e.stopPropagation();
+                                    setEditingNoteId(null);
+                                  }
+                                }}
+                              >
                                 <input
                                   type="text"
                                   className="field__input"
-                                  value={noteDraft}
-                                  aria-label="Edit recording note"
-                                  placeholder="Relaxed, bright start"
-                                  onChange={(e) => setNoteDraft(e.target.value)}
+                                  value={titleDraft}
+                                  aria-label={j.editTitleAria}
+                                  placeholder={j.editTitlePlaceholder}
+                                  onChange={(e) => setTitleDraft(e.target.value)}
                                 />
-                                <button
-                                  type="button"
-                                  className="btn btn--secondary"
-                                  onClick={async () => {
-                                    setBackupError('');
-                                    try {
-                                      await onUpdateTakeNote(take, noteDraft.trim());
-                                      setEditingNoteId(null);
-                                    } catch {
-                                      setBackupError('Could not save recording note to local storage.');
-                                    }
-                                  }}
-                                >
-                                  Save note
-                                </button>
-                              </div>
-                              <div
-                                className="feeling-row"
-                                role="group"
-                                aria-label={`Throat comfort for ${take.title}`}
-                              >
-                                <span className="stat-cell__label">Throat feel</span>
-                                {(['relaxed', 'neutral', 'tense'] as const).map((level) => (
-                                  <button
-                                    key={level}
-                                    type="button"
-                                    className="filter-chip filter-chip--compact"
-                                    aria-pressed={take.feeling === level}
-                                    onClick={async () => {
-                                      setBackupError('');
-                                      try {
-                                        await onUpdateTakeFeeling(take, level);
-                                      } catch {
-                                        setBackupError('Could not update throat comfort in local storage.');
-                                      }
-                                    }}
-                                  >
-                                    {level === 'relaxed'
-                                      ? 'Relaxed'
-                                      : level === 'neutral'
-                                        ? 'Neutral'
-                                        : 'Tense'}
+                                <div className="toolbar-row take-edit-box__row">
+                                  <input
+                                    type="text"
+                                    className="field__input"
+                                    value={noteDraft}
+                                    aria-label={j.editNoteAria}
+                                    placeholder={j.editNotePlaceholder}
+                                    onChange={(e) => setNoteDraft(e.target.value)}
+                                  />
+                                  <button type="submit" className="btn btn--secondary">
+                                    {j.saveNote}
                                   </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td data-label="Duration" className="num">
-                        {take.summary.durationSec.toFixed(1)} s
-                      </td>
-                      <td data-label="Median pitch" className="num">
-                        {isWhisperTake
-                          ? 'Whisper'
-                          : hasVoiced
-                            ? `${Math.round(take.summary.medianPitchHz!)}\u00A0Hz`
-                            : 'No voice detected'}
-                      </td>
-                      <td data-label="Size / Weight" className="num">
-                        <div className="table-cell-stack">
-                          {isWhisperTake ? (
-                            hasWhisper ? (
-                              <>
-                                <span>{Math.round(take.summary.meanSizeScore)} / N/A</span>
-                                <div className="stat-cell__meta">Whisper resonance</div>
-                              </>
-                            ) : (
-                              <>
-                                <span>N/A</span>
-                                <div className="stat-cell__meta">No signal detected</div>
-                              </>
-                            )
-                          ) : hasVoiced ? (
-                            <>
-                              <span>
-                                {Math.round(take.summary.meanSizeScore)} /{' '}
-                                {Math.round(take.summary.meanWeightScore)}
-                              </span>
-                              <div className="stat-cell__meta">
-                                {quadrantLabel(take.summary.dominantQuadrant)}
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <span>N/A</span>
-                              <div className="stat-cell__meta">No voice detected</div>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                      <td data-label="Fullness" className="num">
-                        {isWhisperTake || !hasVoiced
-                          ? 'N/A'
-                          : `${Math.round(take.summary.meanFullnessScore)}%`}
-                      </td>
-                      <td data-label="Actions">
-                        <div className="take-actions">
-                          <button
-                            type="button"
-                            className="btn btn--secondary btn--icon"
-                            aria-label={isPlaying ? `Pause ${take.title}` : `Play ${take.title}`}
-                            onClick={() => handlePlayToggle(take)}
-                          >
-                            {isPlaying ? (
-                              <Pause size={16} aria-hidden="true" />
-                            ) : (
-                              <Play size={16} aria-hidden="true" />
+                                </div>
+                                <div
+                                  className="feeling-row"
+                                  role="group"
+                                  aria-label={t(j.throatComfortForAria, { title: take.title })}
+                                >
+                                  <span className="stat-cell__label">{j.throatFeelLabel}</span>
+                                  {(['relaxed', 'neutral', 'tense'] as const).map((level) => (
+                                    <button
+                                      key={level}
+                                      type="button"
+                                      className="filter-chip filter-chip--compact"
+                                      aria-pressed={take.feeling === level}
+                                      onClick={async () => {
+                                        setBackupError('');
+                                        try {
+                                          await onUpdateTakeFeeling(take, level);
+                                        } catch {
+                                          setBackupError(j.updateFeelingError);
+                                        }
+                                      }}
+                                    >
+                                      {level === 'relaxed'
+                                        ? messages.studio.feelingRelaxed
+                                        : level === 'neutral'
+                                          ? messages.studio.feelingNeutral
+                                          : messages.studio.feelingTense}
+                                    </button>
+                                  ))}
+                                </div>
+                              </form>
                             )}
-                          </button>
+                          </div>
+                        </td>
+                        <td data-label={j.colDuration} className="num">
+                          {t(j.durationSecUnit, { sec: take.summary.durationSec.toFixed(1) })}
+                        </td>
+                        <td data-label={j.colPitch} className="num">
+                          {isWhisperTake ? (
+                            j.whisperTag
+                          ) : hasVoiced ? (
+                            <span className="ltr-num">
+                              {Math.round(take.summary.medianPitchHz!)}&nbsp;Hz
+                            </span>
+                          ) : (
+                            j.noVoiceDetected
+                          )}
+                        </td>
+                        <td data-label={j.colSizeWeight} className="num">
+                          <div className="table-cell-stack">
+                            {isWhisperTake ? (
+                              hasWhisper ? (
+                                <>
+                                  <span className="ltr-num">
+                                    <bdi>{Math.round(take.summary.meanSizeScore)}</bdi> /{' '}
+                                    <bdi>{j.na}</bdi>
+                                  </span>
+                                  <div className="stat-cell__meta">{j.whisperResonance}</div>
+                                </>
+                              ) : (
+                                <>
+                                  <span>{j.na}</span>
+                                  <div className="stat-cell__meta">{j.noSignalDetected}</div>
+                                </>
+                              )
+                            ) : hasVoiced ? (
+                              <>
+                                <span className="ltr-num">
+                                  {Math.round(take.summary.meanSizeScore)} /{' '}
+                                  {Math.round(take.summary.meanWeightScore)}
+                                </span>
+                                <div className="stat-cell__meta">
+                                  {messages.quadrants[take.summary.dominantQuadrant].label}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <span>{j.na}</span>
+                                <div className="stat-cell__meta">{j.noVoiceDetected}</div>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                        <td data-label={j.colFullness} className="num">
+                          {isWhisperTake || !hasVoiced ? (
+                            j.na
+                          ) : (
+                            <span className="ltr-num">
+                              {Math.round(take.summary.meanFullnessScore)}%
+                            </span>
+                          )}
+                        </td>
+                        <td
+                          data-label={j.colActions}
+                          className="data-table__cell--actions"
+                        >
+                          <div className="take-actions">
+                            <button
+                              type="button"
+                              className="btn btn--secondary btn--icon"
+                              aria-label={
+                                isPlaying
+                                  ? t(j.pauseAria, { title: take.title })
+                                  : t(j.playAria, { title: take.title })
+                              }
+                              onClick={() => handlePlayToggle(take)}
+                            >
+                              {isPlaying ? (
+                                <Pause size={16} aria-hidden="true" />
+                              ) : (
+                                <Play size={16} aria-hidden="true" />
+                              )}
+                            </button>
 
-                          <button
-                            type="button"
-                            className="btn btn--quiet btn--icon"
-                            aria-pressed={isAnchor}
-                            aria-label={
-                              isAnchor
-                                ? `Unpin ${take.title} as Studio anchor`
-                                : `Pin ${take.title} as Studio anchor`
-                            }
-                            onClick={() => onToggleAnchorTake(take.id)}
-                          >
-                            <Pin size={16} aria-hidden="true" />
-                          </button>
+                            <button
+                              type="button"
+                              className="btn btn--quiet btn--icon"
+                              aria-pressed={isAnchor}
+                              aria-label={
+                                isAnchor
+                                  ? t(j.unpinAria, { title: take.title })
+                                  : t(j.pinAria, { title: take.title })
+                              }
+                              onClick={() => onToggleAnchorTake(take.id)}
+                            >
+                              <Pin size={16} aria-hidden="true" />
+                            </button>
 
-                          <button
-                            type="button"
-                            className="btn btn--quiet btn--icon"
-                            aria-pressed={isCompared}
-                            aria-label={`Compare ${take.title}`}
-                            onClick={() => toggleCompare(take.id)}
-                          >
-                            <GitCompare size={16} aria-hidden="true" />
-                          </button>
+                            <button
+                              type="button"
+                              className="btn btn--quiet btn--icon"
+                              aria-pressed={isCompared}
+                              aria-label={t(j.compareAria, { title: take.title })}
+                              onClick={() => toggleCompare(take.id)}
+                            >
+                              <GitCompare size={16} aria-hidden="true" />
+                            </button>
 
-                          <button
-                            type="button"
-                            className="btn btn--quiet"
-                            aria-expanded={isEditing}
-                            aria-label={
-                              isEditing
-                                ? `Close editor for ${take.title}`
-                                : `Edit note and throat feel for ${take.title}`
-                            }
-                            onClick={() => {
-                              setEditingNoteId(isEditing ? null : take.id);
-                              setNoteDraft(take.note);
-                            }}
-                          >
-                            {isEditing ? 'Done' : 'Edit'}
-                          </button>
+                            <button
+                              type="button"
+                              className="btn btn--quiet"
+                              aria-expanded={isEditing}
+                              aria-label={
+                                isEditing
+                                  ? t(j.closeEditAria, { title: take.title })
+                                  : t(j.editAria, { title: take.title })
+                              }
+                              onClick={() => {
+                                setEditingNoteId(isEditing ? null : take.id);
+                                setTitleDraft(take.title);
+                                setNoteDraft(take.note);
+                              }}
+                            >
+                              {isEditing ? j.doneBtn : j.editBtn}
+                            </button>
 
-                          <button
-                            type="button"
-                            className="btn btn--quiet btn--icon"
-                            aria-label={`Download WAV for ${take.title}`}
-                            onClick={() => void handleDownloadWav(take)}
-                          >
-                            <Download size={16} aria-hidden="true" />
-                          </button>
+                            <button
+                              type="button"
+                              className="btn btn--quiet btn--icon"
+                              aria-label={t(j.downloadAria, { title: take.title })}
+                              onClick={() => void handleDownloadWav(take)}
+                            >
+                              <Download size={16} aria-hidden="true" />
+                            </button>
 
-                          <button
-                            type="button"
-                            className="btn btn--quiet btn--icon"
-                            aria-label={`Delete ${take.title}`}
-                            onClick={() => void handleDeleteWithUndo(take)}
-                          >
-                            <Trash2 size={16} aria-hidden="true" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                            <button
+                              type="button"
+                              className="btn btn--quiet btn--icon"
+                              aria-label={t(j.deleteAria, { title: take.title })}
+                              onClick={() => void handleDeleteWithUndo(take)}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
 
       {/* Destructive wipe-all confirmation available whenever takes OR drill logs exist */}
       {!loading && !loadError && hasAnyLocalData && (
         <div className="safety-band">
-          <h3>Erase local data</h3>
-          <p>
-            Everything is stored solely on this device. If you want a fresh start, you can permanently erase all recordings and drill logs.
-          </p>
+          <h3>{j.eraseHeading}</h3>
+          <p>{j.eraseBody}</p>
           {!showClearBox ? (
             <button
               type="button"
               className="btn btn--quiet"
               onClick={() => setShowClearBox(true)}
             >
-              Erase all local data
+              {j.eraseBtn}
             </button>
           ) : (
             <div className="field">
               <label className="field__label" htmlFor="confirm-wipe">
-                Type DELETE to confirm erasing {takes.length} recordings and {practiceLogs.length} drill logs
+                {t(j.eraseConfirmLabel, {
+                  word: confirmWord,
+                  takes: takes.length,
+                  logs: practiceLogs.length,
+                })}
               </label>
               <div className="toolbar-row">
                 <input
@@ -869,13 +1193,13 @@ export function JournalView({
                   type="text"
                   className="field__input"
                   value={clearConfirmText}
-                  placeholder="DELETE"
+                  placeholder={confirmWord}
                   onChange={(e) => setClearConfirmText(e.target.value)}
                 />
                 <button
                   type="button"
                   className="btn btn--secondary"
-                  disabled={clearConfirmText.trim() !== 'DELETE'}
+                  disabled={!clearConfirmValid}
                   onClick={async () => {
                     stopAndClearAudio();
                     if (undoTimerRef.current !== null) {
@@ -891,7 +1215,7 @@ export function JournalView({
                     setClearConfirmText('');
                   }}
                 >
-                  Confirm erase
+                  {j.confirmErase}
                 </button>
                 <button
                   type="button"
@@ -901,7 +1225,7 @@ export function JournalView({
                     setClearConfirmText('');
                   }}
                 >
-                  Cancel
+                  {j.cancel}
                 </button>
               </div>
             </div>

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'voicee-offline-v2';
-const PRECACHE_URLS = [
+const CACHE_NAME = '/* __VOICEE_CACHE_NAME__ */voicee-offline-v4';
+const BASE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
@@ -8,6 +8,8 @@ const PRECACHE_URLS = [
   '/icon-512.png',
   '/apple-touch-icon.png',
 ];
+const BUILD_ASSETS = /* __VOICEE_PRECACHE__ */ [];
+const PRECACHE_URLS = [...BASE_URLS, ...BUILD_ASSETS];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -33,7 +35,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   // Network-first for HTML document navigations so deployed updates are picked up when online,
-  // falling back seamlessly to cached /index.html when offline.
+  // falling back seamlessly to cached /index.html when offline (including ?tab=...&lang=... URLs).
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request)
@@ -44,7 +46,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match('/index.html').then((r) => r || caches.match('/')))
     );
     return;
   }

@@ -230,7 +230,8 @@ export async function exportLocalBackup(): Promise<BackupPayload> {
 }
 
 export async function importLocalBackup(
-  payload: BackupPayload
+  payload: BackupPayload,
+  fallbackTitle = 'Imported recording'
 ): Promise<{ takes: number; logs: number }> {
   if (!payload || payload.schemaVersion !== 1 || !Array.isArray(payload.takes)) {
     throw new Error('This file is not a valid Voicee backup.');
@@ -252,7 +253,7 @@ export async function importLocalBackup(
     await saveTake({
       id: item.id,
       createdAt: finiteNum(item.createdAt, Date.now()),
-      title: typeof item.title === 'string' && item.title.trim() ? item.title : 'Imported recording',
+      title: typeof item.title === 'string' && item.title.trim() ? item.title : fallbackTitle,
       promptText: typeof item.promptText === 'string' ? item.promptText : '',
       exerciseId: typeof item.exerciseId === 'string' ? item.exerciseId : undefined,
       note: typeof item.note === 'string' ? item.note : '',

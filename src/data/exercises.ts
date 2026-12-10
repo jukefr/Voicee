@@ -183,7 +183,7 @@ export const EXERCISES: VoiceExercise[] = [
     durationSec: 90,
     level: 'Foundation',
     mode: 'whisper',
-    goal: 'Feel effortless larynx and pharynx shortening by contrasting two clear physical images.',
+    goal: 'Feel easy larynx and pharynx shortening by contrasting two clear physical images.',
     science:
       'Unvoiced panting bypasses habitual speaking motor patterns. Moving from a large warm hound pant to a tiny bright puppy pant shifts R1 upward naturally.',
     watchFor:
@@ -205,7 +205,7 @@ export const EXERCISES: VoiceExercise[] = [
     mode: 'voiced',
     goal: 'Keep compact bright vocal size intact even on naturally darker vowels like “ah” and “oo”.',
     science:
-      'Front vowels like /i/ (“ee”) naturally elevate F2. Bridging /i/ directly into /e/, /a/, and /o/ teaches your tongue and pharynx to hold smaller size across all speech sounds.',
+      'Front vowels like /i/ (“ee”) naturally raise F2. Bridging /i/ directly into /e/, /a/, and /o/ teaches your tongue and pharynx to hold smaller size across all speech sounds.',
     watchFor:
       'Watch the Size cursor as you move from “ee” to “ah”: notice the moment it drifts left and gently keep your tongue slightly higher and forward.',
     samplePrompt: 'See, say, sah, so, sue, keeping the brightness of “see” inside every vowel.',

@@ -1,4 +1,5 @@
 import type { AnalysisMode, VoiceTargets } from '../audio/types';
+import { useI18n } from '../i18n/index';
 
 export const CONTOUR_WINDOW_SEC = 8;
 
@@ -31,6 +32,7 @@ export function PitchContourChart({
   mode,
   windowSec = CONTOUR_WINDOW_SEC,
 }: PitchContourChartProps) {
+  const { messages, t } = useI18n();
   const isWhisper = mode === 'whisper';
   const yMin = isWhisper ? 0 : 80;
   const yMax = isWhisper ? 100 : 340;
@@ -82,11 +84,11 @@ export function PitchContourChart({
   if (current.length >= 2) segments.push(current.join(' '));
 
   const title = isWhisper
-    ? `Whisper resonance contour (last ${windowSec} s)`
-    : `Pitch contour (last ${windowSec} s)`;
+    ? t(messages.contour.whisperTitle, { sec: windowSec })
+    : t(messages.contour.pitchTitle, { sec: windowSec });
   const rangeText = isWhisper
-    ? `Target size ${targets.sizeTargetMin} to 100`
-    : `Target ${targets.pitchMinHz} to ${targets.pitchMaxHz}\u00A0Hz`;
+    ? t(messages.contour.whisperRange, { min: targets.sizeTargetMin })
+    : t(messages.contour.pitchRange, { min: targets.pitchMinHz, max: targets.pitchMaxHz });
 
   return (
     <div className="contour-block">
@@ -97,6 +99,7 @@ export function PitchContourChart({
 
       <svg
         className="contour-svg"
+        direction="ltr"
         viewBox={`0 0 ${W} ${H}`}
         role="img"
         aria-label={`${title}. ${rangeText}.`}

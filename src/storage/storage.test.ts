@@ -130,6 +130,11 @@ describe('Local storage (db + settings)', () => {
     expect(loaded[0].title).toBe('Imported recording');
     expect(loaded[0].summary.meanSizeScore).toBe(72);
     expect(loaded[0].summary.pitchTraceHz).toEqual([]);
+
+    // Custom localized fallback title works when importing untitled recordings
+    await clearAllLocalData();
+    await importLocalBackup(noisyPayload, 'Enregistrement importé');
+    expect((await listTakes())[0].title).toBe('Enregistrement importé');
   });
 
   it('saves and loads app settings safely with fallback on corrupted JSON', () => {

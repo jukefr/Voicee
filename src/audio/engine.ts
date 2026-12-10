@@ -2,7 +2,8 @@ import {
   activateNativeRecordingSession,
   deactivateNativeRecordingSession,
 } from '../native/audioSession';
-import { VoiceAnalyzer } from './analyzer';
+import type { MicErrorCode } from '../i18n/types';
+import { VoiceAnalyzer, computeRmsDb } from './analyzer';
 import type { AcousticFrame, AnalysisMode, VoiceTargets } from './types';
 import {
   RECORDING_SAMPLE_RATE,
@@ -22,7 +23,7 @@ export type MicStatus =
 
 export interface MicEngineCallbacks {
   onFrame: (frame: AcousticFrame) => void;
-  onStatusChange: (status: MicStatus, message?: string) => void;
+  onStatusChange: (status: MicStatus, message?: string, errorCode?: MicErrorCode) => void;
   onRecordingLimitReached?: () => void;
 }
 
@@ -73,9 +74,12 @@ export class VoiceAudioEngine {
   private toneCtx: AudioContext | null = null;
   private toneOsc1: OscillatorNode | null = null;
   private toneOsc2: OscillatorNode | null = null;
+  private toneG2: GainNode | null = null;
+  private toneFilter: BiquadFilterNode | null = null;
   private toneGain: GainNode | null = null;
   private toneTimer: number | null = null;
-  private toneCleanupTimer: number | null = null;
+  private pendingToneCleanups = new Set<{ timer: number; cleanup: () => void }>();
+  private toneEpoch = 0;
 
   constructor(initialTargets: VoiceTargets, callbacks: MicEngineCallbacks) {
     this.targets = initialTargets;
@@ -123,14 +127,19 @@ export class VoiceAudioEngine {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       this.callbacks.onStatusChange(
         'unsupported',
-        'Microphone capture is unavailable in this browser context. Open Voicee over HTTPS or in the installed app.'
+        'Microphone capture is unavailable in this browser context. Open Voicee over HTTPS or in the installed app.',
+        'unsupported'
       );
       return false;
     }
 
     const AudioCtx = getAudioContextCtor();
     if (!AudioCtx) {
-      this.callbacks.onStatusChange('unsupported', 'Web Audio is not supported on this device.');
+      this.callbacks.onStatusChange(
+        'unsupported',
+        'Web Audio is not supported on this device.',
+        'web-audio-unsupported'
+      );
       return false;
     }
 
@@ -212,7 +221,8 @@ export class VoiceAudioEngine {
         if (st === 'interrupted' || st === 'suspended') {
           this.callbacks.onStatusChange(
             'interrupted',
-            'Audio session was interrupted by the system or another app. Tap Start mic to resume.'
+            'Audio session was interrupted by the system or another app. Tap Start mic to resume.',
+            'interrupted'
           );
         } else if (st === 'running') {
           this.callbacks.onStatusChange('listening');
@@ -228,7 +238,8 @@ export class VoiceAudioEngine {
           this.cleanupStream();
           this.callbacks.onStatusChange(
             'error',
-            'Microphone input ended (headset disconnected or system microphone toggle turned off). Tap Start mic to reconnect.'
+            'Microphone input ended (headset disconnected or system microphone toggle turned off). Tap Start mic to reconnect.',
+            'track-ended'
           );
         };
       }
@@ -258,17 +269,20 @@ export class VoiceAudioEngine {
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         this.callbacks.onStatusChange(
           'denied',
-          'Microphone permission was denied. Enable Microphone for Voicee in system settings, then tap Start mic again.'
+          'Microphone permission was denied. Enable Microphone for Voicee in system settings, then tap Start mic again.',
+          'denied'
         );
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
         this.callbacks.onStatusChange(
           'error',
-          'No microphone input was detected on this device. Connect a headset or check your system microphone toggle.'
+          'No microphone input was detected on this device. Connect a headset or check your system microphone toggle.',
+          'not-found'
         );
       } else {
         this.callbacks.onStatusChange(
           'error',
-          'Could not start microphone capture. Check that another app is not holding the microphone.'
+          'Could not start microphone capture. Check that another app is not holding the microphone.',
+          'generic'
         );
       }
       return false;
@@ -371,6 +385,7 @@ export class VoiceAudioEngine {
     onEnded?: () => void
   ): Promise<void> {
     this.stopReferenceTone();
+    const epoch = ++this.toneEpoch;
 
     const AudioCtx = getAudioContextCtor();
     if (!AudioCtx) {
@@ -385,7 +400,11 @@ export class VoiceAudioEngine {
     if ((ctx.state as string) !== 'running') {
       await ctx.resume();
     }
+    if (epoch !== this.toneEpoch || this.toneCtx !== ctx) {
+      return;
+    }
 
+    const safeDuration = Math.max(0.18, durationSec);
     const now = ctx.currentTime;
     const master = ctx.createGain();
     const osc1 = ctx.createOscillator();
@@ -404,10 +423,16 @@ export class VoiceAudioEngine {
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(Math.min(1800, frequencyHz * 5), now);
 
+    const isShortChime = safeDuration <= 0.7;
+    const peakGain = isShortChime ? 0.12 : 0.16;
+    const attackEnd = isShortChime ? Math.min(0.03, safeDuration * 0.15) : Math.min(0.06, safeDuration * 0.25);
+    const holdEnd = isShortChime
+      ? Math.max(attackEnd, safeDuration * 0.35)
+      : Math.max(attackEnd, safeDuration - Math.min(0.14, safeDuration * 0.35));
     master.gain.setValueAtTime(0.0001, now);
-    master.gain.linearRampToValueAtTime(0.16, now + 0.06);
-    master.gain.setValueAtTime(0.16, now + Math.max(0.12, durationSec - 0.14));
-    master.gain.linearRampToValueAtTime(0.0001, now + durationSec);
+    master.gain.linearRampToValueAtTime(peakGain, now + attackEnd);
+    master.gain.setValueAtTime(peakGain, now + holdEnd);
+    master.gain.linearRampToValueAtTime(0.0001, now + safeDuration);
 
     osc1.connect(filter);
     osc2.connect(g2);
@@ -417,42 +442,47 @@ export class VoiceAudioEngine {
 
     osc1.start(now);
     osc2.start(now);
-    osc1.stop(now + durationSec + 0.03);
-    osc2.stop(now + durationSec + 0.03);
+    osc1.stop(now + safeDuration + 0.03);
+    osc2.stop(now + safeDuration + 0.03);
 
     this.toneOsc1 = osc1;
     this.toneOsc2 = osc2;
+    this.toneG2 = g2;
+    this.toneFilter = filter;
     this.toneGain = master;
     this.toneTimer = window.setTimeout(() => {
       this.toneTimer = null;
-      this.disconnectToneNodes(osc1, osc2, master);
+      this.disconnectToneNodes(osc1, osc2, g2, filter, master);
       if (this.toneOsc1 === osc1) {
         this.toneOsc1 = null;
         this.toneOsc2 = null;
+        this.toneG2 = null;
+        this.toneFilter = null;
         this.toneGain = null;
       }
       onEnded?.();
-    }, durationSec * 1000 + 60);
+    }, safeDuration * 1000 + 60);
   }
 
   public stopReferenceTone(): void {
+    this.toneEpoch++;
     if (this.toneTimer !== null) {
       window.clearTimeout(this.toneTimer);
       this.toneTimer = null;
     }
-    if (this.toneCleanupTimer !== null) {
-      window.clearTimeout(this.toneCleanupTimer);
-      this.toneCleanupTimer = null;
-    }
 
     const osc1 = this.toneOsc1;
     const osc2 = this.toneOsc2;
+    const g2 = this.toneG2;
+    const filter = this.toneFilter;
     const gain = this.toneGain;
     this.toneOsc1 = null;
     this.toneOsc2 = null;
+    this.toneG2 = null;
+    this.toneFilter = null;
     this.toneGain = null;
 
-    if (!osc1 && !osc2 && !gain) return;
+    if (!osc1 && !osc2 && !g2 && !filter && !gain) return;
 
     // Gentle 20 ms ramp-down avoids an audible speaker click on manual stop
     const ctx = this.toneCtx;
@@ -472,10 +502,17 @@ export class VoiceAudioEngine {
         } catch {
           // Already stopped
         }
-        this.toneCleanupTimer = window.setTimeout(() => {
-          this.toneCleanupTimer = null;
-          this.disconnectToneNodes(osc1, osc2, gain);
+        const entry = {
+          timer: 0,
+          cleanup: () => {
+            this.disconnectToneNodes(osc1, osc2, g2, filter, gain);
+          },
+        };
+        entry.timer = window.setTimeout(() => {
+          this.pendingToneCleanups.delete(entry);
+          entry.cleanup();
         }, 40);
+        this.pendingToneCleanups.add(entry);
         return;
       } catch {
         // Fall through to immediate cleanup
@@ -492,12 +529,17 @@ export class VoiceAudioEngine {
     } catch {
       // Already stopped
     }
-    this.disconnectToneNodes(osc1, osc2, gain);
+    this.disconnectToneNodes(osc1, osc2, g2, filter, gain);
   }
 
   public dispose(): void {
     this.stop();
     this.stopReferenceTone();
+    for (const entry of this.pendingToneCleanups) {
+      window.clearTimeout(entry.timer);
+      entry.cleanup();
+    }
+    this.pendingToneCleanups.clear();
     if (this.toneCtx) {
       void this.toneCtx.close();
       this.toneCtx = null;
@@ -507,6 +549,8 @@ export class VoiceAudioEngine {
   private disconnectToneNodes(
     osc1: OscillatorNode | null,
     osc2: OscillatorNode | null,
+    g2: GainNode | null,
+    filter: BiquadFilterNode | null,
     gain: GainNode | null
   ): void {
     try {
@@ -516,6 +560,16 @@ export class VoiceAudioEngine {
     }
     try {
       osc2?.disconnect();
+    } catch {
+      // Ignore
+    }
+    try {
+      g2?.disconnect();
+    } catch {
+      // Ignore
+    }
+    try {
+      filter?.disconnect();
     } catch {
       // Ignore
     }
@@ -606,5 +660,129 @@ export class VoiceAudioEngine {
     };
 
     this.rafId = requestAnimationFrame(tick);
+  }
+}
+
+/**
+ * Briefly samples quiet room ambience via Web Audio to recommend an ideal room noise gate.
+ * Supports AbortSignal cancellation and always tears down the temporary stream and AudioContext cleanly.
+ */
+export async function measureRoomAmbientDb(
+  durationMs = 1400,
+  signal?: AbortSignal
+): Promise<number | null> {
+  if (signal?.aborted) return null;
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    return null;
+  }
+  const AudioCtx = getAudioContextCtor();
+  if (!AudioCtx) return null;
+
+  let ctx: AudioContext | null = null;
+  let stream: MediaStream | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let analyser: AnalyserNode | null = null;
+  let sessionActivated = false;
+
+  try {
+    ctx = new AudioCtx();
+    if ((ctx.state as string) !== 'running') {
+      await ctx.resume();
+    }
+    if (signal?.aborted) return null;
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 1,
+        },
+        video: false,
+      });
+    } catch (err) {
+      const errName = err instanceof DOMException ? err.name : '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        return null;
+      }
+      if (signal?.aborted) return null;
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    }
+    if (signal?.aborted) return null;
+
+    await activateNativeRecordingSession();
+    sessionActivated = true;
+    if (signal?.aborted) return null;
+
+    source = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0;
+    source.connect(analyser);
+
+    const buf = new Float32Array(2048);
+    const readings: number[] = [];
+    const steps = Math.max(4, Math.floor(durationMs / 100));
+
+    await new Promise<void>((resolve) => {
+      let count = 0;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        window.clearInterval(timer);
+        signal?.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = window.setInterval(() => {
+        if (signal?.aborted) {
+          finish();
+          return;
+        }
+        if (analyser) {
+          analyser.getFloatTimeDomainData(buf);
+          const db = computeRmsDb(buf);
+          if (Number.isFinite(db)) readings.push(db);
+        }
+        count++;
+        if (count >= steps) {
+          finish();
+        }
+      }, 100);
+      if (signal) {
+        if (signal.aborted) {
+          finish();
+        } else {
+          signal.addEventListener('abort', finish, { once: true });
+        }
+      }
+    });
+
+    if (signal?.aborted || readings.length === 0) return null;
+    readings.sort((a, b) => a - b);
+    // 75th percentile captures normal background hum without being thrown off by silence or a single click
+    const p75 = readings[Math.min(readings.length - 1, Math.floor(readings.length * 0.75))];
+    return Math.round(p75);
+  } catch {
+    return null;
+  } finally {
+    try {
+      source?.disconnect();
+    } catch {
+      // Ignore
+    }
+    try {
+      analyser?.disconnect();
+    } catch {
+      // Ignore
+    }
+    stream?.getTracks().forEach((t) => t.stop());
+    if (ctx) {
+      void ctx.close();
+    }
+    if (sessionActivated) {
+      void deactivateNativeRecordingSession();
+    }
   }
 }

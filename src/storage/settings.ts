@@ -1,12 +1,18 @@
 import { DEFAULT_TARGETS, type VoiceTargets } from '../audio/types';
+import { isLocaleSetting, type LocaleSetting } from '../i18n/index';
 
 export type PaperTheme = 'light' | 'dark';
 
 export interface AppSettings {
   targets: VoiceTargets;
   theme: PaperTheme;
+  locale: LocaleSetting;
   customPrompt: string;
   anchorTakeId: string | null;
+  onboardingDismissed: boolean;
+  onboardingRequested: boolean;
+  simpleReadouts: boolean;
+  largePromptText: boolean;
 }
 
 const STORAGE_KEY = 'voicee:settings:v1';
@@ -14,8 +20,13 @@ const STORAGE_KEY = 'voicee:settings:v1';
 export const DEFAULT_SETTINGS: AppSettings = {
   targets: DEFAULT_TARGETS,
   theme: 'light',
+  locale: 'auto',
   customPrompt: '',
   anchorTakeId: null,
+  onboardingDismissed: false,
+  onboardingRequested: false,
+  simpleReadouts: false,
+  largePromptText: false,
 };
 
 export function loadSettings(): AppSettings {
@@ -29,11 +40,16 @@ export function loadSettings(): AppSettings {
         ...(parsed.targets ?? {}),
       },
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
+      locale: isLocaleSetting(parsed.locale) ? parsed.locale : 'auto',
       customPrompt: typeof parsed.customPrompt === 'string' ? parsed.customPrompt : '',
       anchorTakeId:
         typeof parsed.anchorTakeId === 'string' && parsed.anchorTakeId.length > 0
           ? parsed.anchorTakeId
           : null,
+      onboardingDismissed: Boolean(parsed.onboardingDismissed),
+      onboardingRequested: Boolean(parsed.onboardingRequested),
+      simpleReadouts: Boolean(parsed.simpleReadouts),
+      largePromptText: Boolean(parsed.largePromptText),
     };
   } catch {
     return DEFAULT_SETTINGS;

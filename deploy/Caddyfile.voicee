@@ -1,0 +1,36 @@
+# Voicee - offline transfeminine voice training studio (static PWA)
+#
+# Lives at /etc/caddy/conf.d/voicee.caddy and is pulled in by:
+#     import conf.d/*.caddy
+# in /etc/caddy/Caddyfile. All acoustic DSP and recording storage stay local in
+# the browser; this host only serves static files.
+
+voicee.juke.fr {
+	encode zstd gzip
+	root * /srv/voicee
+
+	# Caddy's mime table does not know .webmanifest; PWA installs need this type.
+	@manifest path /manifest.webmanifest
+	header @manifest Content-Type "application/manifest+json"
+
+	# Fingerprinted bundles and bundled fonts never change; cache them for a year.
+	@immutable path /assets/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+	# The app shell, service worker, manifest, and icons must revalidate on deploy.
+	@shell path / /index.html /sw.js /manifest.webmanifest /icon.svg /icon-192.png /icon-512.png /apple-touch-icon.png
+	header @shell Cache-Control "no-cache"
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		-Server
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

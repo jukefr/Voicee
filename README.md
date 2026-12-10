@@ -34,10 +34,11 @@ npm run dev
 
 ## What it does
 
-- Tracks vocal size (LPC formants F1, F2, F3 and spectral brightness) against vocal weight (formant-compensated H1-H2 harmonic tilt and spectral slope) on a live 2D fullness matrix, with overfull strain and breathiness checks.
-- Measures fundamental pitch (YIN F0), musical note, rolling 8-second contour, and semitone intonation spread, plus an unvoiced Whisper resonance mode for Whisper Siren and Big Dog / Small Dog exercises.
-- Includes 14 guided drills and 3 sequenced daily routines across SOVT warmups, vocal weight, vocal size, fullness, prosody, and everyday speech, with pace timers, in-Studio drill cues, and daily logged practice minutes.
-- Saves 16 kHz mono WAV takes in local IndexedDB with pinned Studio anchor playback, throat comfort tags, notes, A/B side-by-side comparison, trend charts, undoable deletion, and WAV or JSON backup export and import.
+- Tracks vocal size (LPC formants F1, F2, F3 and spectral brightness) against vocal weight (formant-compensated H1-H2 harmonic tilt and spectral slope) on a live 2D fullness matrix, with live plain-language coaching cues, simple vs. technical readouts, overfull strain and breathiness checks, and one-tap room noise calibration.
+- Measures fundamental pitch (YIN F0), musical note, rolling 8-second contour, and semitone intonation spread, plus an unvoiced Whisper resonance mode for Whisper Siren and Big Dog / Small Dog exercises, an inline semitone reference tone stepper, and a Studio custom script editor.
+- Includes 14 guided drills and 3 sequenced daily routines across SOVT warmups, vocal weight, vocal size, fullness, prosody, and everyday speech, with clickable pace timers, in-Studio drill timers and cues, multi-day practice streaks, and daily logged minutes.
+- Saves 16 kHz mono WAV takes in local IndexedDB with pinned Studio anchor playback, throat comfort tags, renameable titles and notes, search and filters, A/B side-by-side comparison, progress snapshots, pitch/fullness/size/weight trend charts, 0.75x/1x playback speed, undoable deletion, and WAV or JSON backup export and import.
+- Translated completely offline (including all 14 drills, 3 routines, reading scripts, and voice science guide, with native RTL layout for Arabic and Urdu) into the 12 most spoken languages in the world: English, Simplified Chinese, Hindi, Spanish, French, Arabic, Bengali, Portuguese, Russian, Urdu, Indonesian, and German.
 
 ## Privacy and GrapheneOS
 

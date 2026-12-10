@@ -62,10 +62,10 @@ Build the Android / GrapheneOS APK locally:
 
 ```bash
 npm run cap:android
-cd android && ./gradlew assembleDebug
+cd android && ./gradlew assembleRelease
 ```
 
-The APK outputs to `android/app/build/outputs/apk/debug/app-debug.apk`.
+The signed APK outputs to `android/app/build/outputs/apk/release/app-release.apk` (when `keystore.properties` or `VOICEE_KEYSTORE_*` env vars are set; use `./gradlew assembleDebug` for a local debug build).
 
 ## Requirements
 

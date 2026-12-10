@@ -1,7 +1,0 @@
-{
-  "name": "Voicee",
-  "integrations": {
-    "capacitor": {}
-  },
-  "type": "react-vite"
-}

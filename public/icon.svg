@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Voicee icon">
+  <rect width="128" height="128" fill="#f2f5f7"/>
+  <rect x="0" y="0" width="128" height="16" fill="#181b24"/>
+  <rect x="16" y="28" width="64" height="68" fill="#57ccf7" style="mix-blend-mode:multiply"/>
+  <rect x="48" y="40" width="64" height="68" fill="#f4a5b9" style="mix-blend-mode:multiply"/>
+  <rect x="16" y="108" width="96" height="8" fill="#181b24"/>
+</svg>

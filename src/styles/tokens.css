@@ -1,0 +1,150 @@
+:root {
+  color-scheme: light;
+
+  /* Spacing scale (Hallmark tokens) */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  /* Safe-area tokens for iOS notch / Dynamic Island & Android gesture bar */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --pad-safe-top: calc(var(--space-sm) + var(--safe-top));
+  --pad-safe-bottom: calc(var(--space-sm) + var(--safe-bottom));
+  --pad-main-bottom: calc(var(--space-3xl) + var(--safe-bottom));
+
+  /* Fixed app typographic scale (ratio 1.2) */
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.2rem;
+  --text-xl: 1.44rem;
+  --text-2xl: 1.728rem;
+  --text-3xl: 2.074rem;
+  --text-display-s: 1.44rem;
+  --text-display: 1.728rem;
+  --text-section: 1.2rem;
+  --text-title: 1rem;
+  --text-lead: 1rem;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  /* Layout */
+  --container: 1360px;
+  --gutter: 32px;
+  --gap-columns: 24px;
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+
+  /* Trans Flag Overprint palette on cotton white stock (OKLCH, tinted neutrals) */
+  --color-paper: oklch(96.5% 0.006 235);
+  --color-paper-2: oklch(92.5% 0.009 235);
+  --color-paper-3: oklch(88% 0.012 235);
+  --color-ink: oklch(16% 0.014 250);
+  --color-ink-2: oklch(29% 0.014 250);
+  --color-muted: oklch(44% 0.014 245);
+  --color-rule: oklch(80% 0.014 240);
+
+  /* Pass 1: Trans Sky Blue */
+  --color-accent: oklch(78% 0.135 224);
+  --color-accent-ink: oklch(16% 0.014 250);
+  --color-accent-soft: oklch(91% 0.055 224);
+  --color-focus: oklch(45% 0.14 232);
+
+  /* Pass 2: Trans Pink */
+  --color-accent-2: oklch(79% 0.12 356);
+  --color-accent-2-ink: oklch(16% 0.014 250);
+  --color-accent-2-soft: oklch(92% 0.048 356);
+
+  /* Natural multiply overprint where Pass 1 and Pass 2 register */
+  --color-mix: oklch(57% 0.11 258);
+
+  /* Semantic state inks */
+  --color-error: oklch(49% 0.19 22);
+  --color-success: oklch(44% 0.12 165);
+  --color-warn: oklch(48% 0.15 55);
+
+  /* Print material tokens */
+  --blend: multiply;
+  --texture-opacity: 0.05;
+
+  /* Overprint typography: Anybody wide display, Archivo body, Archivo Narrow labels */
+  --font-display: "Anybody Variable", "Anybody", ui-sans-serif, sans-serif;
+  --font-body: "Archivo", ui-sans-serif, sans-serif;
+  --font-outlier: "Archivo Narrow", ui-sans-serif, sans-serif;
+
+  /* Flat square registration */
+  --radius-card: 0;
+  --radius-pill: 0;
+  --radius-input: 0;
+  --rule-hair: 1px;
+  --rule-mid: 2px;
+  --rule-bar: 4px;
+  --shadow-card: none;
+  --tracking-display: -0.01em;
+  --display-weight: 900;
+  --display-stretch: 136%;
+  --figure-stretch: 146%;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper: oklch(17% 0.012 255);
+  --color-paper-2: oklch(22% 0.014 255);
+  --color-paper-3: oklch(27% 0.016 255);
+  --color-ink: oklch(95% 0.008 235);
+  --color-ink-2: oklch(84% 0.01 235);
+  --color-muted: oklch(68% 0.012 240);
+  --color-rule: oklch(34% 0.015 250);
+
+  /* Pass 1 & Pass 2 tuned for dark screenprint stock */
+  --color-accent: oklch(76% 0.13 224);
+  --color-accent-ink: oklch(16% 0.014 250);
+  --color-accent-soft: oklch(29% 0.05 224);
+  --color-focus: oklch(78% 0.135 224);
+
+  --color-accent-2: oklch(78% 0.115 356);
+  --color-accent-2-ink: oklch(16% 0.014 250);
+  --color-accent-2-soft: oklch(30% 0.045 356);
+
+  --color-mix: oklch(84% 0.07 280);
+  --color-error: oklch(73% 0.16 22);
+  --color-success: oklch(74% 0.12 165);
+  --color-warn: oklch(78% 0.14 65);
+  --blend: screen;
+}
+
+@media (max-width: 60rem) {
+  :root {
+    --gutter: 20px;
+    --gap-columns: 16px;
+  }
+}
+
+@media (max-width: 40rem) {
+  :root {
+    --gutter: 16px;
+    --gap-columns: 12px;
+  }
+}

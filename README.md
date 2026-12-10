@@ -1,38 +1,75 @@
 # Voicee
 
-Work-in-progress, cross-platform, ad-free mobile app prototype for voice pitch and amplitude training, built with Ionic React, Vite, and Capacitor.
+Offline transfeminine voice training app for iPhone, Android, GrapheneOS, and the web.
 
-![Ionic](https://img.shields.io/badge/Ionic-React-3880FF?style=flat-square&logo=ionic&logoColor=white)
-![Capacitor](https://img.shields.io/badge/Capacitor-119EFF?style=flat-square&logo=capacitor&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](https://github.com/jukefr/Voicee/blob/main/LICENSE)
+![React](https://img.shields.io/badge/React-19-57CCF7?style=flat-square&logo=react&logoColor=181B24)
+![Capacitor](https://img.shields.io/badge/Capacitor-7-F4A5B9?style=flat-square&logo=capacitor&logoColor=181B24)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-57CCF7?style=flat-square&logo=typescript&logoColor=181B24)
+[![License](https://img.shields.io/badge/license-GPL--3.0-181B24?style=flat-square)](https://github.com/jukefr/Voicee/blob/main/LICENSE)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/cmoswipe)
 
-## Requirements
+![Voicee live acoustic studio showing the vocal size by vocal weight fullness matrix, live pitch contour, and Rainbow Passage prompt](./assets/preview.png)
 
-- Node.js and npm
-- Android Studio / Android SDK (optional, for building the [`android/`](./android) Capacitor project)
+## Install
 
-## Development
+On Android and GrapheneOS, download the latest APK from [GitHub Releases](https://github.com/jukefr/Voicee/releases) and sideload it, or build it from source below.
+
+On iPhone, install the hosted web build from Safari using Add to Home Screen (offline PWA), or compile the native app in `ios/` with Xcode:
 
 ```bash
-git clone https://github.com/jukefr/Voicee.git
-cd Voicee
+npm install
+npm run cap:ios
+cd ios/App && pod install
+npx cap open ios
+```
+
+To run the web app locally:
+
+```bash
 npm install
 npm run dev
 ```
 
-## Scripts
+## What it does
 
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Start the Vite dev server |
-| `npm run build` | Typecheck with `tsc` and build the bundle |
-| `npm run preview` | Preview the production build locally |
-| `npm run test.unit` | Run Vitest unit tests |
-| `npm run test.e2e` | Run Cypress end-to-end tests |
-| `npm run lint` | Run ESLint |
+- Tracks vocal size (LPC formants F1, F2, F3 and spectral brightness) against vocal weight (formant-compensated H1-H2 harmonic tilt and spectral slope) on a live 2D fullness matrix, with overfull strain and breathiness checks.
+- Measures fundamental pitch (YIN F0), musical note, rolling 8-second contour, and semitone intonation spread, plus an unvoiced Whisper resonance mode for Whisper Siren and Big Dog / Small Dog exercises.
+- Includes 14 guided drills and 3 sequenced daily routines across SOVT warmups, vocal weight, vocal size, fullness, prosody, and everyday speech, with pace timers, in-Studio drill cues, and daily logged practice minutes.
+- Saves 16 kHz mono WAV takes in local IndexedDB with pinned Studio anchor playback, throat comfort tags, notes, A/B side-by-side comparison, trend charts, undoable deletion, and WAV or JSON backup export and import.
+
+## Privacy and GrapheneOS
+
+Voicee requests microphone access only for local real-time acoustic analysis. The Android manifest declares no `INTERNET` permission, includes no Google Play Services, and disables cloud backup and device transfer (`android:allowBackup="false"`, `backup_rules.xml`, and `data_extraction_rules.xml`).
+
+All DSP (FFT, YIN, Levinson-Durbin LPC, and PCM16 WAV encoding) runs in plain JavaScript without WebAssembly so it works cleanly in GrapheneOS Vanadium even with JIT disabled. Fonts (`Anybody`, `Archivo`, and `Archivo Narrow`) are bundled locally with zero external network calls.
+
+## Development
+
+```bash
+npm run dev          # start Vite dev server
+npm run build        # typecheck and build web/PWA bundle into dist/
+npm test             # run Vitest unit and UI tests
+npm run lint         # run ESLint
+npm run typecheck    # run tsc --noEmit
+npm run cap:android  # build web bundle and sync android/
+npm run cap:ios      # build web bundle and sync ios/
+```
+
+Build the Android / GrapheneOS APK locally:
+
+```bash
+npm run cap:android
+cd android && ./gradlew assembleDebug
+```
+
+The APK outputs to `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Requirements
+
+- Node.js 22+ and npm
+- Java 21 and Android SDK 35 (optional, for compiling the Android APK)
+- macOS, Xcode, and CocoaPods (optional, for compiling the iOS app)
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](./LICENSE).
+GNU General Public License v3.0 or later (`GPL-3.0-or-later`). See [LICENSE](./LICENSE).

@@ -2,9 +2,9 @@
 
 Offline transfeminine voice training app for iPhone, Android, GrapheneOS, and the web.
 
+[![Live](https://img.shields.io/badge/Live-voicee.juke.fr-2EA44F?style=flat-square)](https://voicee.juke.fr)
 ![React](https://img.shields.io/badge/React-19-57CCF7?style=flat-square&logo=react&logoColor=181B24)
 ![Capacitor](https://img.shields.io/badge/Capacitor-7-F4A5B9?style=flat-square&logo=capacitor&logoColor=181B24)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.9-57CCF7?style=flat-square&logo=typescript&logoColor=181B24)
 [![License](https://img.shields.io/badge/license-GPL--3.0-181B24?style=flat-square)](https://github.com/jukefr/Voicee/blob/main/LICENSE)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/cmoswipe)
 
@@ -12,9 +12,11 @@ Offline transfeminine voice training app for iPhone, Android, GrapheneOS, and th
 
 ## Install
 
-On Android and GrapheneOS, download the latest APK from [GitHub Releases](https://github.com/jukefr/Voicee/releases) and sideload it, or build it from source below.
+Use the hosted offline PWA directly at [voicee.juke.fr](https://voicee.juke.fr). On iPhone (Safari) or GrapheneOS (Vanadium), open that URL and choose Add to Home Screen to install it offline.
 
-On iPhone, install the hosted web build from Safari using Add to Home Screen (offline PWA), or compile the native app in `ios/` with Xcode:
+On Android and GrapheneOS, you can also download the sideloadable APK from [GitHub Releases](https://github.com/jukefr/Voicee/releases) or build it from source below.
+
+To build the native iPhone app in `ios/` with Xcode:
 
 ```bash
 npm install
@@ -53,6 +55,7 @@ npm run lint         # run ESLint
 npm run typecheck    # run tsc --noEmit
 npm run cap:android  # build web bundle and sync android/
 npm run cap:ios      # build web bundle and sync ios/
+./scripts/deploy.sh  # build and publish static PWA to voicee.juke.fr
 ```
 
 Build the Android / GrapheneOS APK locally:
